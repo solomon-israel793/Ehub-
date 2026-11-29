@@ -323,7 +323,7 @@ async function startServer() {
   }, 60000);
 
   const vite = await createViteServer({
-    server: { middlewareMode: true },
+    server: { middlewareMode: true, allowedHosts: true },
     appType: 'spa',
   });
 
