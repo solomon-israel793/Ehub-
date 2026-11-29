@@ -8,6 +8,22 @@ const dismissBtn = k => `<button class="pri-x" data-dismiss="${esc(k)}" aria-lab
 function priorityHtml() {
   const now = Date.now(), cards = [], mine = l => l.createdBy === state.user.id || isPlat() || state.user.role === 'school';
   const add = (key, cls, html) => { if (key && isDismissed(key)) return; cards.push(`<div class="pri ${cls}${key ? ' has-x' : ''}">${html}${key ? dismissBtn(key) : ''}</div>`); };
+  const todayTag = new Date().toISOString().slice(0, 10);
+  (state.calendarEvents || []).filter(ev => !ev.isPast && (ev.isToday || (ev.daysUntil >= 0 && ev.daysUntil <= 7))).slice(0, 3).forEach(ev => {
+    const tag = ev.isToday ? 'TODAY ON CALENDAR' : (ev.daysUntil === 1 ? 'TOMORROW ON CALENDAR' : `IN ${ev.daysUntil} DAYS`);
+    const cat = String(ev.category || 'event').toUpperCase();
+    const dates = ev.endDate && ev.endDate !== ev.startDate ? `${ev.startDate} to ${ev.endDate}` : ev.startDate;
+    add('cal:' + ev._id + ':' + todayTag, ev.isToday ? 'due' : 'soon', `<div class="pri-t"><i class="ic ic-calendar"></i> ${esc(cat)} · ${esc(tag)}</div><b>${esc(ev.title)}</b><small>${esc(dates)}${ev.description ? ' · ' + esc(ev.description) : ''}</small><button class="btn btn-white" data-calview="1">Open Session Calendar</button>`);
+    if (ev.isToday && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      try {
+        const nk = 'ehub_cal_push_' + ev._id + '_' + todayTag;
+        if (!SS.getItem(nk)) {
+          SS.setItem(nk, '1');
+          new Notification(`${ev.title} (${cat})`, { body: ev.description || `Scheduled today (${dates})` });
+        }
+      } catch (e) {}
+    }
+  });
   (state.sessions || []).forEach(x => add('', 'due', `<div class="pri-t">THEORY EXAM IN PROGRESS</div><b>${esc(x.course.name)} · ${esc(x.topic.name)}</b><small>Ends ${new Date(x.deadline).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} (${Math.floor(x.remainingSec / 60)} min left)</small><button class="btn btn-white" data-resume="${x._id}">Resume and upload answers</button>`));
   (state.live || []).forEach(l => { const st = +new Date(l.startAt), cn = esc(l.course ? l.course.name : '');
     if (l.status === 'live') add('live:' + l._id + ':live', 'live', `<div class="pri-t"><span class="dotlive"></span> LIVE NOW</div><b>${esc(l.title)}</b><small>${cn} · ${esc(l.createdByName)}</small><button class="btn btn-white" data-join="${esc(l.link)}">Join class</button>`);
@@ -141,6 +157,7 @@ function renderPwaInstallUi() {
 function wireV11() {
   renderPwaInstallUi();
   document.querySelectorAll('[data-dismiss]').forEach(b => b.onclick = (e) => { e.stopPropagation(); dismissCard(b.dataset.dismiss); const card = b.closest('.pri'); if (card) { card.classList.add('gone'); setTimeout(() => { card.remove(); const l = document.querySelector('.pri-list'); if (l && !l.children.length) l.remove(); }, 260); } });
+  document.querySelectorAll('[data-calview]').forEach(b => b.onclick = () => typeof openCalendar === 'function' ? openCalendar() : go('calendar'));
   const vc = document.getElementById('viewCourses'); if (vc) vc.onclick = () => openCourseList({});
   const ev = document.getElementById('cvEdit'); if (ev) ev.onclick = () => editCourse((state.courses || []).find(x => x._id === state.hub.id) || {});
   const sv = document.getElementById('scViewCourses'); if (sv) sv.onclick = () => openCourseList({ schoolId: state.sd.school._id });

@@ -88,8 +88,8 @@ function renderSchool() {
   const addLec = `<details class="fold in"><summary>Create a lecturer account</summary><div class="field"><label>Name</label><input id="lcName" /></div><div class="field"><label>Email</label><input id="lcEmail" type="email" /></div><div class="field"><label>Phone</label><input id="lcPhone" /></div><div class="field"><label>Password</label><input id="lcPass" type="password" /><small class="muted">Capital letter, small letter, number, special character, 6 or more characters.</small></div><div class="two"><div class="field"><label>Rank</label><select id="lcRank">${RANK_OPTS.map(r => `<option ${r === 'Lecturer' ? 'selected' : ''}>${r}</option>`).join('')}</select></div><div class="field"><label>Faculty</label><select id="lcFac">${s.faculties.map(f => `<option value="${f._id}">${esc(f.name)}</option>`).join('')}</select></div></div><div class="field"><label>Approve courses for this lecturer</label><div class="cbgrid">${d.courses.map(c => `<label class="pick"><input type="checkbox" class="lcC" value="${c._id}" /> ${esc(c.name)}</label>`).join('') || '<small class="muted">Add courses first.</small>'}</div></div><div id="lcMsg"></div><button class="btn btn-accent" id="lcGo">Create lecturer</button></details>`;
   return `<div class="top-header"><div style="display:flex;gap:12px;align-items:center">${schLogo(s, 56)}<div><div class="eyebrow">${TYPE_LABEL[s.type]}</div><h1>${esc(s.name)}</h1></div></div></div>
   <div class="perf-panel"><div class="tiles">${[[d.students, 'Students'], [d.lecturers.length, 'Lecturers'], [d.courses.length, 'Courses'], [s.faculties.length, 'Faculties']].map(x => `<div class="tile"><b>${x[0]}</b><small>${x[1]}</small></div>`).join('')}</div></div>
-  <button class="btn btn-outline" id="scStudents"><i class="ic ic-users"></i>View students and lecturers</button>
-  <div class="card"><h3><i class="ic ic-calendar"></i>Current semester</h3><p class="muted">Students only see the courses of the semester declared here.${s.session ? ' Session ' + esc(s.session) + '.' : ''}</p><div class="seg"><label class="segb ${sem === 'first' ? 'on' : ''}"><input type="radio" name="semR" value="first" ${sem === 'first' ? 'checked' : ''} />First semester</label><label class="segb ${sem === 'second' ? 'on' : ''}"><input type="radio" name="semR" value="second" ${sem === 'second' ? 'checked' : ''} />Second semester</label></div><div class="field"><label>Session (optional)</label><input id="semSes" value="${esc(s.session || '')}" placeholder="2026/2027" /></div><button class="btn btn-primary" id="semGo">Declare semester</button></div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;"><button class="btn btn-outline" id="scStudents" style="flex:1;"><i class="ic ic-users"></i>View students and lecturers</button><button class="btn btn-outline" id="scCalendar" style="flex:1;"><i class="ic ic-calendar"></i>Academic Session Calendar</button></div>
+  <div class="card"><h3><i class="ic ic-calendar"></i>Academic Session &amp; Semester</h3><p class="muted">Active session: <b>${esc(s.session || '2025/2026')}</b> · <b>${sem === 'first' ? 'First' : 'Second'} Semester</b>. Declaring a new session starts First Semester and automatically promotes every active student to the next level while preserving all past courses &amp; records.</p><div class="seg"><label class="segb ${sem === 'first' ? 'on' : ''}"><input type="radio" name="semR" value="first" ${sem === 'first' ? 'checked' : ''} />First semester</label><label class="segb ${sem === 'second' ? 'on' : ''}"><input type="radio" name="semR" value="second" ${sem === 'second' ? 'checked' : ''} />Second semester</label></div><div class="field"><label>Academic Session</label><input id="semSes" value="${esc(s.session || '2025/2026')}" placeholder="2026/2027" /></div><div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn btn-primary" id="semGo">Save / Declare Semester</button><button class="btn btn-accent" id="newSessionBtn">Declare New Session &amp; Promote Students</button></div>${(s.sessionsHistory || []).length ? `<div style="margin-top:10px;border-top:1px solid var(--border);padding-top:8px;"><small class="muted"><b>Previous Declared Sessions:</b> ${(s.sessionsHistory || []).map(h => esc(h.session)).join(', ')}</small></div>` : ''}</div>
   ${fold('Faculties, departments and deans', s.faculties.length, facs + addFac)}
   ${fold('Courses', d.courses.length, `<button class="btn btn-outline" id="scViewCourses" style="width:100%"><i class="ic ic-books"></i>View, search and edit all ${d.courses.length} courses</button>` + addCrs)}
   ${fold('Lecturers', d.lecturers.length, lecs + addLec)}
@@ -100,8 +100,32 @@ function wireSchool() {
   const d = state.sd; if (!d) return; const sid = d.school._id, $ = id => document.getElementById(id), msg = (id, t) => { $(id).innerHTML = `<div class="error-box">${t}</div>`; };
   const call = async (path, method, body, then) => { try { const r = await api(path, { method, body }); await then(r); } catch (e) { alert(e.message); } };
   $('backBtn').onclick = () => isPlat() ? openSchools() : go('dashboard'); $('scStudents').onclick = () => openUsers(sid);
+  if ($('scCalendar')) $('scCalendar').onclick = () => typeof openCalendar === 'function' ? openCalendar(sid) : go('calendar');
   document.querySelectorAll('input[name=semR]').forEach(r => r.onchange = () => document.querySelectorAll('.segb').forEach(l => l.classList.toggle('on', l.querySelector('input').checked)));
   $('semGo').onclick = () => call(`/schools/${sid}/semester`, 'PUT', { semester: document.querySelector('input[name=semR]:checked').value, session: $('semSes').value }, async () => { toast('Semester declared. Students were notified.'); await loadPub(); await loadSchool(); });
+  if ($('newSessionBtn')) $('newSessionBtn').onclick = () => {
+    const curSes = d.school.session || '2025/2026';
+    const m = curSes.match(/^(\d{4})\s*\/\s*(\d{4})$/);
+    const suggested = m ? `${Number(m[1]) + 1}/${Number(m[2]) + 1}` : ($('semSes').value.trim() !== curSes ? $('semSes').value.trim() : `${new Date().getFullYear()}/${new Date().getFullYear() + 1}`);
+    const w = infoDlg(`<h3>Declare New Academic Session</h3><p class="muted">Starting a new session ends <b>${esc(curSes)}</b>, begins <b>First Semester</b>, and automatically promotes every student in ${esc(d.school.name)} to the next level (final-year students move to Graduated). Students keep full access to past results, materials, and practice exams.</p><div class="field"><label>New Session Name</label><input id="nsName" value="${esc(suggested)}" placeholder="e.g. 2026/2027" /></div><div style="display:flex;gap:10px;margin-top:12px;"><button class="btn btn-outline" id="nsX" style="flex:1;">Cancel</button><button class="btn btn-primary" id="nsGo" style="flex:1;">Confirm &amp; Promote</button></div>`);
+    w.querySelector('#nsX').onclick = () => w.remove();
+    w.querySelector('#nsGo').onclick = async () => {
+      const nextSes = w.querySelector('#nsName').value.trim();
+      if (!nextSes) return alert('Enter the new session name.');
+      w.remove();
+      showBusy('Promoting students & declaring new session…');
+      try {
+        const res = await api(`/schools/${sid}/semester`, { method: 'PUT', body: { semester: 'first', session: nextSes, declareNewSession: true } });
+        hideBusy();
+        toast(`Session ${nextSes} declared! ${res.promotedCount || 0} student(s) promoted.`);
+        await loadPub();
+        await loadSchool();
+      } catch (e) {
+        hideBusy();
+        alert(e.message);
+      }
+    };
+  };
   $('nfGo').onclick = () => call(`/schools/${sid}/faculties`, 'POST', { name: $('nfName').value }, () => loadSchool());
   $('ndGo').onclick = () => call(`/schools/${sid}/departments`, 'POST', { facultyId: $('ndF').value, name: $('ndName').value, years: $('ndY') ? $('ndY').value : 4 }, () => loadSchool());
   $('stGo').onclick = () => { const { schools, errs } = parseSchools($('stBulk').value, false); if (!schools[0].faculties.length) return msg('stMsg', 'Nothing found. ' + errs.map(esc).join('<br>')); call(`/schools/${sid}/structure`, 'POST', { faculties: schools[0].faculties }, async () => { toast('Added'); await loadSchool(); }); };
@@ -162,15 +186,37 @@ async function wireRankCard() {
 }
 // ---------- e-mail (Master Admin) ----------
 const MAIL_ROLES = [['student', 'Students'], ['lecturer', 'Lecturers'], ['dean', 'Deans'], ['staff', 'Staff'], ['school', 'School accounts'], ['admin', 'Admins']];
-async function openEmail() { state.em = { school: '', faculty: '', roles: ['student'], list: null }; await loadPub(); go('email'); loadEmailList(); }
-async function loadEmailList() { const e = state.em; try { const r = await api(`/admin/emails?school=${e.school}&faculty=${e.faculty}&roles=${e.roles.join(',')}`); e.list = r.recipients; e.log = r.log; } catch (x) { e.list = []; } if (state.view === 'email') { const c = document.getElementById('emCount'); if (c) { c.textContent = e.list.length; document.getElementById('emList').innerHTML = e.list.slice(0, 200).map(r => `<div class="mrow"><span>${esc(r.name)}<small class="muted">${esc(r.email)} · ${esc(r.role)}${r.school ? ' · ' + esc(r.school) : ''}</small></span></div>`).join('') || '<p class="muted">Nobody matches.</p>'; } else render(); } }
+async function openEmail() { state.em = { school: '', faculty: '', roles: ['student'], list: null, srv: null }; await loadPub(); go('email'); loadEmailList(); }
+async function loadEmailList() {
+  const e = state.em;
+  try {
+    const [r, hist] = await Promise.all([
+      api(`/admin/emails?school=${e.school}&faculty=${e.faculty}&roles=${e.roles.join(',')}`),
+      api('/mail/history').catch(() => null)
+    ]);
+    e.list = r.recipients; e.log = r.log;
+    if (hist) e.srv = hist;
+  } catch (x) { e.list = []; }
+  if (state.view === 'email') {
+    const c = document.getElementById('emCount');
+    if (c) {
+      c.textContent = e.list.length;
+      document.getElementById('emList').innerHTML = e.list.slice(0, 200).map(r => `<div class="mrow"><span>${esc(r.name)}<small class="muted">${esc(r.email)} · ${esc(r.role)}${r.school ? ' · ' + esc(r.school) : ''}</small></span></div>`).join('') || '<p class="muted">Nobody matches.</p>';
+    } else render();
+  }
+}
 function renderEmail() {
   const e = state.em, sc = pubSchoolOf(e.school), schools = state.pubSchools || [];
-  return `<div class="top-header"><div><div class="eyebrow">Master Admin</div><h1>Send email</h1></div></div>
+  const cfg = (e.srv && e.srv.config) || {};
+  return `<div class="top-header"><div><div class="eyebrow">Master Admin</div><h1>Email &amp; SMTP Server</h1></div></div>
   <div class="card"><h3>Who receives it</h3><div class="field"><label>Schools</label><select id="emS"><option value="">All schools</option>${schools.map(s => `<option value="${s._id}" ${s._id === e.school ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></div>${sc ? `<div class="field"><label>Faculty</label><select id="emF"><option value="">Whole school</option>${(sc.faculties || []).map(f => `<option value="${f._id}" ${f._id === e.faculty ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select></div>` : ''}<div class="field"><label>Roles</label><div class="cbgrid" style="max-height:none">${MAIL_ROLES.map(r => `<label class="pick"><input type="checkbox" class="emR" value="${r[0]}" ${e.roles.includes(r[0]) ? 'checked' : ''} /> ${r[1]}</label>`).join('')}</div></div><p><b id="emCount">${e.list ? e.list.length : '…'}</b> recipient(s) <button class="btn btn-sm btn-outline" id="emCopy" style="margin-left:8px">Copy addresses</button></p><details class="fold"><summary>See the list</summary><div id="emList" class="foldin"></div></details></div>
-  <div class="card"><h3>Message</h3><div class="field"><label>Subject</label><input id="emSub" /></div><div class="field"><label>Message</label><textarea id="emBody" rows="7"></textarea></div><div id="emMsg"></div><button class="btn btn-accent" id="emSend">Send email</button><p class="muted" style="margin-top:10px">${window.CBT_MAIL_URL ? 'Sent through your mail server.' : 'No mail server is connected yet (see config.js), so this opens your email app with everyone in BCC, in batches. Add CBT_MAIL_URL to send straight from the site.'}</p></div>
+  <div class="card"><h3>Message</h3><div class="field"><label>Subject</label><input id="emSub" /></div><div class="field"><label>Message</label><textarea id="emBody" rows="7"></textarea></div><div id="emMsg"></div><button class="btn btn-accent" id="emSend">Send email</button></div>
+  <div class="card"><h3>SMTP Mail Server Configuration <span class="tag ${cfg.hasPassword ? 'ok' : ''}">${cfg.hasPassword ? 'SMTP Live' : 'Queue Mode'}</span></h3><p class="muted">Configure real SMTP credentials for automatic password-reset codes, academic calendar reminders, and broadcasts.</p>
+    <div class="two"><div class="field"><label>SMTP Host</label><input id="smtpHost" value="${esc(cfg.host || 'smtp.gmail.com')}" /></div><div class="field"><label>Port</label><input id="smtpPort" type="number" value="${cfg.port || 587}" /></div></div>
+    <div class="two"><div class="field"><label>Sender Email / Username</label><input id="smtpUser" value="${esc(cfg.user || '')}" /></div><div class="field"><label>App Password ${cfg.hasPassword ? '(saved — enter to update)' : ''}</label><input id="smtpPass" type="password" autocomplete="new-password" placeholder="SMTP password or Gmail App Password" /></div></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn btn-primary" id="smtpSave">Save SMTP Settings</button><button class="btn btn-outline" id="mailTest">Send Test Email to Me</button></div>
+  </div>
   ${(e.log || []).length ? fold('Recently sent', e.log.length, e.log.map(l => `<div class="mrow"><span>${esc(l.subject)}<small class="muted">${esc(l.audience)} · ${l.count} · ${fmtDateTime(l.at)}</small></span></div>`).join('')) : ''}
-  ${mailGuideHtml()}
   <button class="btn btn-ghost" id="backBtn">‹ Back</button>`;
 }
 function wireEmail() {
@@ -181,18 +227,30 @@ function wireEmail() {
   document.querySelectorAll('.emR').forEach(c => c.onchange = () => { e.roles = [...document.querySelectorAll('.emR:checked')].map(i => i.value); re(); });
   if (e.list) loadEmailList();
   if ($('mailTest')) $('mailTest').onclick = sendTestMail;
+  if ($('smtpSave')) $('smtpSave').onclick = async () => {
+    try {
+      await api('/mail/config', { method: 'POST', body: { host: $('smtpHost').value, port: Number($('smtpPort').value) || 587, user: $('smtpUser').value, pass: $('smtpPass').value } });
+      $('smtpPass').value = '';
+      toast('SMTP server settings saved.');
+      loadEmailList();
+    } catch (err) { alert(err.message); }
+  };
   $('emCopy').onclick = async () => { try { await navigator.clipboard.writeText((e.list || []).map(r => r.email).join(', ')); toast('Addresses copied'); } catch (x) { toast('Could not copy'); } };
   $('emSend').onclick = async () => {
     const sub = $('emSub').value.trim(), text = $('emBody').value.trim(), list = e.list || [], msg = $('emMsg');
     if (!sub || !text) return msg.innerHTML = '<div class="error-box">Write a subject and a message.</div>'; if (!list.length) return msg.innerHTML = '<div class="error-box">Nobody matches the chosen audience.</div>'; if (!e.roles.length) return msg.innerHTML = '<div class="error-box">Tick at least one role.</div>';
     const aud = (pubSchoolOf(e.school) ? pubSchoolOf(e.school).name : 'All schools') + ' · ' + e.roles.join(', '), to = list.map(r => r.email);
-    if (window.CBT_MAIL_URL) {
-      showBusy('Sending emails…'); try { const r = await fetch(window.CBT_MAIL_URL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ to, subject: sub, text, secret: window.CBT_MAIL_SECRET || '' }) }); const j = await r.json().catch(() => ({})); hideBusy(); if (!r.ok) throw new Error(j.error || 'The mail server refused the request.'); await api('/admin/mail-log', { method: 'POST', body: { subject: sub, audience: aud, count: to.length, method: 'server' } }); toast('Sent to ' + to.length + ' people'); openEmail(); } catch (x) { hideBusy(); msg.innerHTML = `<div class="error-box">${esc(x.message)}</div>`; }
-      return;
+    showBusy('Sending emails…');
+    try {
+      const res = await api('/mail', { method: 'POST', body: { to, subject: sub, text } });
+      hideBusy();
+      await api('/admin/mail-log', { method: 'POST', body: { subject: sub, audience: aud, count: to.length, method: res.status || 'server' } });
+      toast(res.message || ('Dispatched to ' + to.length + ' recipient(s).'));
+      openEmail();
+    } catch (x) {
+      hideBusy();
+      msg.innerHTML = `<div class="error-box">${esc(x.message)}</div>`;
     }
-    const chunks = []; for (let i = 0; i < to.length; i += 40) chunks.push(to.slice(i, i + 40));
-    const d = infoDlg(`<h3>Open your email app</h3><p class="muted">${to.length} people, ${chunks.length} batch${chunks.length === 1 ? '' : 'es'}. Tap each batch, then press send in your email app.</p>${chunks.map((c, i) => `<a class="btn btn-primary" style="display:block;margin:6px 0;text-align:center" target="_blank" rel="noopener" href="mailto:?bcc=${encodeURIComponent(c.join(','))}&subject=${encodeURIComponent(sub)}&body=${encodeURIComponent(text)}">Batch ${i + 1} of ${chunks.length} (${c.length} people)</a>`).join('')}<button class="btn btn-outline" id="emDone" style="width:100%;margin-top:8px">Done</button>`);
-    api('/admin/mail-log', { method: 'POST', body: { subject: sub, audience: aud, count: to.length, method: 'mailto' } }).catch(() => {}); d.querySelector('#emDone').onclick = () => { d.remove(); openEmail(); };
   };
 }
 const quizHint = () => ({ lecturer: 'Only the students offering this course are notified.', dean: 'Every student in your faculty is notified.', school: 'Every student in the school is notified.', staff: 'Every student in the school is notified.' }[state.user.role] || '');

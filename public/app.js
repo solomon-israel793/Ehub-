@@ -36,19 +36,25 @@ const state = {
 // ---------- persistence ----------
 function loadSession() {
   try {
-    const raw = SESS.getItem('cbthub_session');
+    SESS.removeItem('cbthub_session');
+    const raw = SESS.getItem('ehub_user_cache');
     if (raw) {
       const parsed = JSON.parse(raw);
-      state.token = parsed.token;
-      state.user = parsed.user;
+      if (parsed && parsed.id) state.user = parsed;
     }
   } catch (e) { /* ignore */ }
 }
 function saveSession() {
-  SESS.setItem('cbthub_session', JSON.stringify({ token: state.token, user: state.user }));
+  try {
+    SESS.removeItem('cbthub_session');
+    if (state.user) SESS.setItem('ehub_user_cache', JSON.stringify(state.user));
+  } catch (e) { /* ignore */ }
 }
 function clearSession() {
-  SESS.removeItem('cbthub_session');
+  try {
+    SESS.removeItem('cbthub_session');
+    SESS.removeItem('ehub_user_cache');
+  } catch (e) { /* ignore */ }
   state.token = null;
   state.user = null;
 }
@@ -349,19 +355,40 @@ async function loadPerformance() {
 }
 
 async function loadHistory() {
+  const f = state.recFilter || (state.recFilter = { session: '', semester: '' });
+  const qs = new URLSearchParams();
+  if (f.session) qs.set('session', f.session);
+  if (f.semester) qs.set('semester', f.semester);
+  const qStr = qs.toString() ? '?' + qs.toString() : '';
   state.loading = true; render();
   try {
-    const h = await api('/exams/history');
-    state.history = h.results;
+    const [h, p] = await Promise.all([
+      api('/exams/history' + qStr),
+      api('/exams/performance' + qStr).catch(() => null)
+    ]);
+    state.history = h.results || [];
+    state.recSessions = h.availableSessions || [];
+    state.recSemesters = h.availableSemesters || [];
+    if (p) state.recPerf = p;
   } catch (e) { /* ignore */ }
   state.loading = false; render();
 }
 
 async function loadLibrary() {
+  const f = state.libFilter || (state.libFilter = { scope: 'current', semester: '', level: '' });
+  const qs = new URLSearchParams();
+  if (f.scope) qs.set('scope', f.scope);
+  if (f.semester) qs.set('semester', f.semester);
+  if (f.level) qs.set('level', f.level);
+  const qStr = qs.toString() ? '?' + qs.toString() : '';
   state.loading = true; render();
   try {
-    const l = await api('/library');
-    state.library = l.materials;
+    const [l, c] = await Promise.all([
+      api('/library' + qStr),
+      api('/courses' + qStr).catch(() => null)
+    ]);
+    state.library = l.materials || [];
+    if (c && c.courses) state.libCourses = c.courses;
   } catch (e) { /* ignore */ }
   state.loading = false; render();
 }
@@ -721,22 +748,38 @@ function wireExamResult() {
 // RECORDS (exam history)
 // ============================================================
 function renderRecords() {
+  const f = state.recFilter || { session: '', semester: '' };
+  const sessions = state.recSessions || [];
+  const rp = state.recPerf;
+  const ah = (state.user && state.user.academicHistory) || [];
   return `
-    <div class="top-header"><div><div class="eyebrow">Your history</div><h1>Examination records</h1></div></div>
+    <div class="top-header"><div><div class="eyebrow">Academic Progress &amp; Archive</div><h1>Examination records</h1></div>${typeof EH !== 'undefined' ? EH : ''}</div>
+    ${ah.length ? `<div class="card"><h3>Academic Session Progression</h3>${ah.map(h => `<div class="mrow"><span><b>${esc(h.session || 'Past Session')}</b> · ${esc(h.fromLevel)} &rarr; ${esc(h.toLevel)}</span><small class="muted">${h.promotedAt ? fmtDateTime(h.promotedAt) : ''}</small></div>`).join('')}</div>` : ''}
+    <div class="card" style="margin-bottom:12px;">
+      <div class="two">
+        <div class="field" style="margin-bottom:0;"><label>Session</label><select id="recSes"><option value="">All sessions</option>${sessions.map(s => `<option value="${esc(s)}" ${s === f.session ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></div>
+        <div class="field" style="margin-bottom:0;"><label>Semester</label><select id="recSem"><option value="">All semesters</option><option value="first" ${f.semester === 'first' ? 'selected' : ''}>First semester</option><option value="second" ${f.semester === 'second' ? 'selected' : ''}>Second semester</option></select></div>
+      </div>
+      ${rp ? `<div class="tiles" style="margin-top:12px;"><div class="tile"><b>${rp.totalExamsTaken}</b><small>Exams</small></div><div class="tile"><b>${fmtPct(rp.overallAverage)}</b><small>Average</small></div><div class="tile"><b>${fmtPct(rp.best || 0)}</b><small>Best</small></div></div>` : ''}
+    </div>
     ${state.loading ? `<div class="loading">Loading…</div>` : (
       state.history.length ? state.history.map(r => `
         <div class="card card-row" data-result="${r._id}" style="cursor:pointer;">
           <div>
-            <h3>${r.course ? r.course.name : ''} · ${r.topic ? r.topic.name : ''}</h3>
-            <p class="muted" style="margin:2px 0 0;">${MODE_INFO[r.mode] ? MODE_INFO[r.mode].label : r.mode} mode · ${fmtDateTime(r.createdAt)}</p>
+            <h3>${esc(r.course ? r.course.name : 'Course')} · ${esc(r.topic ? r.topic.name : '')}</h3>
+            <p class="muted" style="margin:2px 0 0;">${r.mode === 'test' ? 'Class Test' : (MODE_INFO[r.mode] ? MODE_INFO[r.mode].label : r.mode)}${r.session ? ' · ' + esc(r.session) : ''}${r.semester ? ' · ' + (r.semester === 'first' ? 'First' : 'Second') + ' Sem' : ''}${r.level ? ' · ' + esc(r.level) + (/^\d/.test(r.level) ? 'L' : '') : ''} · ${fmtDateTime(r.createdAt)}</p>
           </div>
           <div class="stat-num" style="font-size:20px;">${fmtPct(r.percentage)}</div>
         </div>
-      `).join('') : `<div class="empty-state">No exams taken yet. Start one from your dashboard.</div>`
+      `).join('') : `<div class="empty-state">No records found for this filter. Start an exam from your dashboard.</div>`
     )}
   `;
 }
 function wireRecords() {
+  const f = state.recFilter || (state.recFilter = { session: '', semester: '' });
+  const rs = document.getElementById('recSes'), rsem = document.getElementById('recSem');
+  if (rs) rs.onchange = () => { f.session = rs.value; loadHistory(); };
+  if (rsem) rsem.onchange = () => { f.semester = rsem.value; loadHistory(); };
   document.querySelectorAll('[data-result]').forEach(node => {
     node.onclick = async () => {
       state.loading = true; render();
@@ -1210,7 +1253,7 @@ function wireAdminCreateAdmin() {
 // ============================================================
 // MASTER RENDER / ROUTER
 // ============================================================
-const TAB_VIEWS = { dashboard: 'dashboard', records: 'records', library: 'library', account: 'account', courseSelect: 'dashboard', topicSelect: 'dashboard', typeSelect: 'dashboard', modeSelect: 'dashboard', qbank: 'dashboard', email: 'dashboard', ranks: 'dashboard', faculty: 'dashboard', landingSettings: 'dashboard', courseList: 'dashboard', lecturerStudents: 'dashboard' };
+const TAB_VIEWS = { dashboard: 'dashboard', records: 'records', library: 'library', account: 'account', courseSelect: 'dashboard', topicSelect: 'dashboard', typeSelect: 'dashboard', modeSelect: 'dashboard', qbank: 'dashboard', email: 'dashboard', ranks: 'dashboard', faculty: 'dashboard', landingSettings: 'dashboard', courseList: 'dashboard', lecturerStudents: 'dashboard', calendar: 'dashboard' };
 const NO_TABBAR_VIEWS = ['landing', 'login', 'register', 'forgot', 'examTaking', 'examResult'];
 
 function render() {
@@ -1264,6 +1307,7 @@ function render() {
     case 'adminProfile': html = renderAdminProfile(); wire = wireAdminProfile; break;
     case 'adminCreateAdmin': html = renderAdminCreateAdmin(); wire = wireAdminCreateAdmin; break;
     case 'lecturerStudents': html = renderLecturerStudents(); wire = wireLecturerStudents; break;
+    case 'calendar': html = typeof renderCalendar === 'function' ? renderCalendar() : renderDashboard(); wire = typeof wireCalendar === 'function' ? wireCalendar : wireDashboard; break;
     default: html = renderDashboard(); wire = wireDashboard;
   }
 
@@ -2271,34 +2315,30 @@ function toggleDocAi(modal, m, pageTexts) {
   });
 }
 function aiCard() {
-  return `<div class="card"><h3>AI assistant (Google Gemini)</h3><p class="muted" id="aiStat">Checking…</p>
-  <details class="howto"><summary>How to connect (3 minutes)</summary><ol><li>Open <b>aistudio.google.com/apikey</b> in your browser and sign in with your Google account.</li><li>Tap <b>Create API key</b> and copy the key (it usually starts with <b>AIza</b>).</li><li>Paste it in the box below, tap <b>Save</b>, then tap <b>Test</b>.</li></ol><p class="muted">The key is saved only in this browser. For real students, use your own AI server (Advanced) so the key stays secret.</p></details>
-  <div class="field"><label>Gemini API key</label><input id="aiKey" type="password" placeholder="AIza…" autocomplete="off" /></div>
-  <div class="field"><label>Model (leave empty for automatic)</label><input id="aiModel" placeholder="gemini-3.5-flash" /></div>
-  <details><summary>Advanced: use your own AI server</summary><div class="field"><label>AI server URL</label><input id="aiProxy" placeholder="http://localhost:8787/ai" /></div></details>
-  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn btn-primary" id="aiSave">Save</button><button class="btn btn-outline" id="aiTest">Test</button><button class="btn btn-ghost" id="aiClear">Remove key</button></div></div>`;
+  return `<div class="card"><h3>AI assistant</h3><p class="muted" id="aiStat">Connected to the server-side AI grading and study assistant service.</p>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn btn-outline" id="aiTest">Test AI Assistant</button></div></div>`;
 }
 function showInfo(title, text) { const d = document.createElement('div'); d.className = 'dlg'; d.innerHTML = `<div class="dlg-box"><h3>${esc(title)}</h3><div class="pre" style="margin:10px 0">${esc(text)}</div><button class="btn btn-primary" id="ok" style="width:100%">OK</button></div>`; document.body.appendChild(d); d.querySelector('#ok').onclick = () => d.remove(); }
-async function aiDiag() {
-  const out = [], key = AI.cfg().gkey || '';
-  out.push('Page address: ' + location.protocol + '//' + (location.host || '(opened from a file)'));
-  out.push('Browser says online: ' + navigator.onLine);
-  if (!key) out.push('No Gemini key is saved yet.'); else if (!/^AIza/.test(key)) out.push('The saved key does not start with AIza. Copy it again with the copy icon in Google AI Studio.');
-  try { await fetch('https://www.google.com/generate_204', { mode: 'no-cors' }); out.push('Internet: reachable'); } catch (e) { out.push('Internet: NOT reachable from this page'); }
-  try { const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1', { headers: { 'x-goog-api-key': key } }); out.push('Gemini server answered, status ' + r.status + (r.status === 400 ? ' (key not valid)' : r.status === 403 ? ' (key refused)' : r.status === 200 ? ' (key works)' : '')); } catch (e) { out.push('Gemini server: blocked or unreachable from this page (' + e.message + ')'); }
-  return out.join('\n');
-}
 async function aiStatus() {
-  const el = document.getElementById('aiStat'); if (!el) return; const mo = await AI.mode();
-  el.textContent = { gemini: 'Connected to Google Gemini' + (AI.lastModel ? ' (' + AI.lastModel + ')' : '') + '. Ready to use.', proxy: 'Connected through your AI server.', claude: 'Connected through the Claude preview (online preview only).', none: 'Not connected yet. Follow the steps below to add your Gemini API key.' }[mo];
-  el.style.color = mo === 'none' ? 'var(--danger)' : 'var(--success)';
+  const el = document.getElementById('aiStat'); if (!el) return;
+  el.textContent = 'Connected through the server AI endpoint' + (AI.lastModel ? ' (' + AI.lastModel + ')' : '') + '. Ready to use.';
+  el.style.color = 'var(--success)';
 }
 function wireAiCard() {
-  const k = document.getElementById('aiKey'); if (!k) return; const c = AI.cfg();
-  document.getElementById('aiProxy').value = c.proxy || ''; document.getElementById('aiModel').value = c.model || ''; if (c.gkey) k.placeholder = 'Key saved (hidden). Type to replace.'; aiStatus();
-  document.getElementById('aiSave').onclick = () => { const n = AI.cfg(); if (k.value.trim()) n.gkey = k.value.trim(); n.proxy = document.getElementById('aiProxy').value.trim(); n.model = document.getElementById('aiModel').value.trim(); delete n.key; AI.save(n); k.value = ''; toast('AI settings saved'); aiStatus(); };
-  document.getElementById('aiClear').onclick = () => { const n = AI.cfg(); delete n.gkey; AI.save(n); k.placeholder = 'AIza…'; toast('Key removed'); aiStatus(); };
-  document.getElementById('aiTest').onclick = async () => { showBusy('Testing Google Gemini…'); try { const t = await AI.ask({ messages: [{ role: 'user', content: 'Reply with the single word: ready' }], maxTokens: 64 }); hideBusy(); toast('Gemini replied: ' + t.trim().slice(0, 30) + (AI.lastModel ? ' (' + AI.lastModel + ')' : '')); aiStatus(); } catch (e) { hideBusy(); if (e.net) { showBusy('Checking the connection…'); const dg = await aiDiag(); hideBusy(); showInfo('Could not connect', (e.tech || e.message) + '\n\n' + dg); } else alert(e.tech || e.message); } };
+  const btn = document.getElementById('aiTest'); if (!btn) return;
+  aiStatus();
+  btn.onclick = async () => {
+    showBusy('Testing AI Assistant…');
+    try {
+      const t = await AI.ask({ messages: [{ role: 'user', content: 'Reply with the single word: ready' }], maxTokens: 64 });
+      hideBusy();
+      toast('AI Assistant replied: ' + t.trim().slice(0, 30) + (AI.lastModel ? ' (' + AI.lastModel + ')' : ''));
+      aiStatus();
+    } catch (e) {
+      hideBusy();
+      alert(e.tech || e.message);
+    }
+  };
 }
 setInterval(() => { if (state.user) api('/notifications').then(r => { if (r.unread !== state.unread) { state.unread = r.unread; state.notifs = r.notifications; if (state.view === 'dashboard') render(); } }).catch(() => {}); }, 30000);
 

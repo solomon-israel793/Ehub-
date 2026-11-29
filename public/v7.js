@@ -1,23 +1,42 @@
 // ===== v7: practice flow with question types, theory exams with timing and PDF, course page, assignment marking =====
 const LVL_UNI = ['100', '200', '300', '400', '500'], LVL_POLY = ['ND1', 'ND2', 'HND'];
 async function loadPracticeCourses() {
-  const p = state.practice || (state.practice = { school: '', level: '' }), u = state.user;
+  const p = state.practice || (state.practice = { school: '', level: '', scope: 'current', semester: '' }), u = state.user;
   if (u.role !== 'student' && !u.schoolId && !p.school) { state.pcourses = []; return; }
-  try { state.pcourses = (await api('/courses?practice=1' + (p.school ? '&school=' + p.school : '') + (p.level ? '&level=' + encodeURIComponent(p.level) : ''))).courses; } catch (e) { state.pcourses = []; }
+  const qs = new URLSearchParams({ practice: '1' });
+  if (p.school) qs.set('school', p.school);
+  if (p.level) qs.set('level', p.level);
+  if (p.scope) qs.set('scope', p.scope);
+  if (p.semester) qs.set('semester', p.semester);
+  try { state.pcourses = (await api('/courses?' + qs.toString())).courses; } catch (e) { state.pcourses = []; }
 }
-function openPractice() { state.practice = { school: '', level: '' }; state.pcourses = null; state.selectedCourse = state.selectedTopic = state.selectedMode = null; go('courseSelect'); Promise.all([loadPub(), loadPracticeCourses()]).then(() => { if (state.view === 'courseSelect') render(); }); }
+function openPractice() { state.practice = { school: '', level: '', scope: 'current', semester: '' }; state.pcourses = null; state.selectedCourse = state.selectedTopic = state.selectedMode = null; go('courseSelect'); Promise.all([loadPub(), loadPracticeCourses()]).then(() => { if (state.view === 'courseSelect') render(); }); }
 function renderCourseSelect() {
-  const u = state.user, p = state.practice || { school: '', level: '' }, plat = u.role !== 'student' && !u.schoolId, L = state.pcourses, schools = state.pubSchools || [];
-  const sc = schools.find(s => s._id === (plat ? p.school : u.schoolId)), lv = u.role === 'student' ? [] : (sc ? (sc.type === 'university' ? LVL_UNI : LVL_POLY) : []);
+  const u = state.user, p = state.practice || { school: '', level: '', scope: 'current', semester: '' }, plat = u.role !== 'student' && !u.schoolId, L = state.pcourses, schools = state.pubSchools || [];
+  const sc = schools.find(s => s._id === (plat ? p.school : u.schoolId));
+  const allLevels = sc ? (sc.type === 'university' ? LVL_UNI : LVL_POLY) : [];
+  const stuIdx = u.role === 'student' && u.level ? allLevels.indexOf(String(u.level)) : -1;
+  const lv = u.role === 'student' ? (u.graduated ? allLevels : (stuIdx >= 0 ? allLevels.slice(0, stuIdx + 1) : allLevels)) : allLevels;
   return `<div class="top-header"><div><div class="eyebrow">Step 1 of 4</div><h1>Choose a course</h1></div></div>
   ${plat ? `<div class="field"><label>School</label><select id="pcS"><option value="">Choose a school…</option>${schools.map(s => `<option value="${s._id}" ${s._id === p.school ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></div>` : ''}
-  ${lv.length ? `<div class="field"><label>Level (optional)</label><select id="pcL"><option value="">All levels</option>${lv.map(x => `<option ${x === p.level ? 'selected' : ''}>${x}</option>`).join('')}</select></div>` : ''}
-  <div class="select-list">${!L ? '<div class="loading">Loading…</div>' : L.length ? L.map(c => `<div class="select-item" data-pc="${c._id}"><span>${esc(c.name)}</span><span class="chev">›</span></div>`).join('') : `<div class="empty-state">${plat && !p.school ? 'Choose a school first.' : 'No courses available yet.'}</div>`}</div>
+  <div class="card" style="margin-bottom:12px;">
+    <div class="seg" style="margin-bottom:10px;">
+      <label class="segb ${p.scope !== 'all' ? 'on' : ''}"><input type="radio" name="pcScope" value="current" ${p.scope !== 'all' ? 'checked' : ''} />Current Semester</label>
+      <label class="segb ${p.scope === 'all' ? 'on' : ''}"><input type="radio" name="pcScope" value="all" ${p.scope === 'all' ? 'checked' : ''} />All Semesters &amp; Past Levels</label>
+    </div>
+    ${p.scope === 'all' || lv.length ? `<div class="two">
+      ${p.scope === 'all' ? `<div class="field" style="margin-bottom:0;"><label>Semester</label><select id="pcSem"><option value="">All semesters</option><option value="first" ${p.semester === 'first' ? 'selected' : ''}>First semester</option><option value="second" ${p.semester === 'second' ? 'selected' : ''}>Second semester</option></select></div>` : ''}
+      ${lv.length ? `<div class="field" style="margin-bottom:0;"><label>Level (optional)</label><select id="pcL"><option value="">All ${u.role === 'student' ? 'eligible ' : ''}levels</option>${lv.map(x => `<option ${x === p.level ? 'selected' : ''}>${x}</option>`).join('')}</select></div>` : ''}
+    </div>` : ''}
+  </div>
+  <div class="select-list">${!L ? '<div class="loading">Loading…</div>' : L.length ? L.map(c => `<div class="select-item" data-pc="${c._id}"><span><b>${esc(c.name)}</b>${c.semester || c.level ? `<br><small class="muted">${c.semester === 'second' ? 'Second' : 'First'} semester${c.level ? ' · ' + esc(c.level) + (/^\d/.test(c.level) ? 'L' : '') : ''}</small>` : ''}</span><span class="chev">›</span></div>`).join('') : `<div class="empty-state">${plat && !p.school ? 'Choose a school first.' : 'No courses available for this filter. Try switching to "All Semesters & Past Levels".'}</div>`}</div>
   <button class="btn btn-ghost" id="backToDash">‹ Back to dashboard</button>`;
 }
 function wireCourseSelect() {
-  const p = state.practice || (state.practice = { school: '', level: '' }), re = async () => { state.pcourses = null; render(); await loadPracticeCourses(); if (state.view === 'courseSelect') render(); };
+  const p = state.practice || (state.practice = { school: '', level: '', scope: 'current', semester: '' }), re = async () => { state.pcourses = null; render(); await loadPracticeCourses(); if (state.view === 'courseSelect') render(); };
   const s = document.getElementById('pcS'); if (s) s.onchange = () => { p.school = s.value; p.level = ''; re(); };
+  document.querySelectorAll('input[name=pcScope]').forEach(r => r.onchange = () => { p.scope = r.value; if (p.scope !== 'all') { p.semester = ''; if (state.user.role === 'student') p.level = ''; } re(); });
+  const sem = document.getElementById('pcSem'); if (sem) sem.onchange = () => { p.semester = sem.value; re(); };
   const l = document.getElementById('pcL'); if (l) l.onchange = () => { p.level = l.value; re(); };
   document.querySelectorAll('[data-pc]').forEach(n => n.onclick = async () => { state.selectedCourse = state.pcourses.find(c => c._id === n.dataset.pc); showBusy('Loading topics…'); await loadTopicsForCourse(state.selectedCourse._id); hideBusy(); go('topicSelect'); });
   document.getElementById('backToDash').onclick = () => go('dashboard');
@@ -71,6 +90,8 @@ function getExamInstitutes() {
   return {
     schoolName: sc.name || schoolName(scId) || 'Federal University of Technology / Polytechnic',
     schoolLogo: sc.logo || '',
+    session: sc.session || '2025/2026',
+    semester: (c.semester || sc.semester || 'first') === 'second' ? 'SECOND SEMESTER' : 'FIRST SEMESTER',
     facultyName: fac ? fac.name : 'Faculty of Engineering & Environmental Sciences',
     facultyLogo: fac ? fac.logo : '',
     deptName: dep ? dep.name : 'Department of Science & Technology',
@@ -85,6 +106,8 @@ async function downloadPaper() {
     school: inst.schoolName,
     faculty: inst.facultyName,
     department: inst.deptName,
+    session: inst.session + ' ACADEMIC SESSION',
+    semester: inst.semester,
     title: 'THEORY & TECHNICAL WORKING EXAMINATION',
     courseCode: c.code || c.name || 'CBT 201',
     courseTitle: c.title || c.name,
@@ -135,7 +158,7 @@ function previewOfficialPaper() {
     facultyLogo: inst.facultyLogo,
     deptName: inst.deptName,
     deptLogo: inst.deptLogo,
-    sessionSemester: '2025/2026 Academic Session — First Semester Examination',
+    sessionSemester: `${inst.session} Academic Session — ${inst.semester === 'SECOND SEMESTER' ? 'Second' : 'First'} Semester Examination`,
     docTitle: `${c.code || c.name} Examination Question Paper`,
     contentHtml,
     onDownloadPdf: downloadPaper
@@ -159,7 +182,8 @@ function examSettingsCard(c) {
   return `<div class="card"><h3>Exam settings</h3><p class="muted">When students choose a question type, this sets how many questions they get and how long they have for the whole exam.</p>${[['gap', 'Fill in the gap'], ['theory', 'Theory (paper photo)']].map(([k, n]) => `<div class="field"><label>${n}</label><div style="display:flex;gap:8px"><input type="number" min="1" max="100" id="ec_${k}_n" value="${e[k].count}" aria-label="${n}: questions per exam" /><input type="number" min="1" max="600" id="ec_${k}_m" value="${e[k].minutes}" aria-label="${n}: minutes" /></div><small class="muted">questions per exam · minutes</small></div>`).join('')}<button class="btn btn-primary" id="ecSave">Save settings</button></div>`;
 }
 function renderCourse() {
-  const h = state.hub, c = (state.courses || []).find(x => x._id === h.id) || {}, T = isTeacher(), ad = (n, id) => T ? `<button class="btn btn-sm btn-outline" id="${id}">${n}</button>` : '';
+  const h = state.hub, findC = id => (state.courses || []).find(x => x._id === id) || (state.libCourses || []).find(x => x._id === id) || (state.pcourses || []).find(x => x._id === id) || {};
+  const c = findC(h.id), T = isTeacher(), ad = (n, id) => T ? `<button class="btn btn-sm btn-outline" id="${id}">${n}</button>` : '';
   if (h.loading) return '<div class="loading">Loading…</div>';
   const own = l => l.createdBy === state.user.id || isPlat() || state.user.role === 'school', del = (o, k) => T && canDelObj(o) ? `<button class="btn btn-sm btn-danger" data-${k}="${o._id}">Delete</button>` : '';
   return `<div class="top-header"><div><div class="eyebrow orange">${esc(c.code || 'Course')}${c.units != null ? ' · ' + unitsLabel(c) : ''}</div><h1>${esc(c.title || c.name || '')}</h1></div>${EH}</div>

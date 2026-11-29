@@ -1,29 +1,16 @@
-// ===== AI layer (Google Gemini) =====
-// The AI is reached in this order:
-//  1) your own AI server (CBT_AI_PROXY in config.js, or "AI server URL" in Account > AI assistant) - best for real students,
-//  2) a Google Gemini API key saved in this browser (Account > AI assistant) - easiest for testing,
-//  3) the Claude preview runtime (only exists when the site is previewed inside claude.ai).
-const GEMINI_MODELS = ['gemini-3.5-flash', 'gemini-3-flash-preview', 'gemini-2.5-flash'];
+// ===== AI layer (Server-Side Google Gemini via /api/ai) =====
+const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-4-hydrogen'];
 function friendlyAiError(status, msg) {
-  if (/API key not valid|API_KEY_INVALID/i.test(msg)) return 'Gemini says the API key is not valid. Copy it again from Google AI Studio (aistudio.google.com/apikey).';
-  if (status === 401 || status === 403) return 'Gemini refused the request: ' + msg;
-  if (status === 429) return 'Too many requests, or the free limit was reached. Wait a minute and try again.';
+  if (status === 401 || status === 403) return 'AI authorization declined: ' + msg;
+  if (status === 429) return 'The assistant is handling high traffic right now. Please wait a moment and try again.';
   return msg;
 }
 function aiErr(generic, tech, net) { const e = new Error(generic); e.tech = tech || generic; if (net) e.net = true; return e; }
 const AI = {
-  cfg() { let c = {}; try { c = JSON.parse(LS.getItem('cbt_ai') || '{}'); } catch (e) {} if (!c.proxy && window.CBT_AI_PROXY) c.proxy = window.CBT_AI_PROXY; return c; },
-  save(c) { LS.setItem('cbt_ai', JSON.stringify(c)); },
-  async sampler() { if (AI._s !== undefined) return AI._s; AI._s = null; try { if (window.claude && window.claude.use) AI._s = await window.claude.use('sample'); } catch (e) {} return AI._s; },
-  async mode() { const c = AI.cfg(); if (c.proxy) return 'proxy'; if (c.gkey) return 'gemini'; if (await AI.sampler()) return 'claude'; return 'none'; },
+  cfg() { return { proxy: window.CBT_AI_PROXY || '/api/ai', model: 'gemini-2.5-flash' }; },
+  save() {},
+  async mode() { return 'proxy'; },
   async ask({ system = '', messages, images = [], maxTokens = 2048, json = false }) {
-    const mode = await AI.mode();
-    if (mode === 'none') throw aiErr('The assistant is not available right now. Please try again later.', 'The AI is not connected yet. Open Account > AI assistant and paste your Gemini API key.');
-    if (mode === 'claude') {
-      const s = AI._s, t = messages.map(x => ({ role: x.role, content: x.content })); t[0].content = system + '\n\n' + t[0].content;
-      const o = { cache: false }; if (images.length) { const lim = await s.limits().catch(() => null); if (lim && lim.images) o.images = images.map(dataToBlob); }
-      return (await s(t.length === 1 ? t[0].content : t, o)).text;
-    }
     const c = AI.cfg();
     const contents = messages.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
     if (images.length) contents[contents.length - 1].parts.unshift(...images.map(d => ({ inlineData: { mimeType: d.slice(5, d.indexOf(';')), data: d.split(',')[1] } })));
@@ -33,12 +20,16 @@ const AI = {
     for (const model of list) {
       let res, d;
       try {
-        res = await fetch(mode === 'proxy' ? c.proxy : 'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', {
-          method: 'POST', headers: mode === 'proxy' ? { 'content-type': 'application/json' } : { 'content-type': 'application/json', 'x-goog-api-key': c.gkey },
-          body: JSON.stringify(mode === 'proxy' ? { model, request } : request),
+        const headers = { 'content-type': 'application/json', 'x-requested-with': 'eHub' };
+        if (typeof state !== 'undefined' && state.token) headers['authorization'] = 'Bearer ' + state.token;
+        res = await fetch(c.proxy, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers,
+          body: JSON.stringify({ model, request }),
         });
         d = await res.json().catch(() => ({}));
-      } catch (e) { throw aiErr('The assistant cannot respond at the moment because of a network problem. Please try again shortly.', 'Could not reach Google Gemini (' + ((e && e.message) || 'network error') + '). Check that you are online and that you opened the site from the downloaded folder.', true); }
+      } catch (e) { throw aiErr('The assistant cannot respond at the moment because of a network problem. Please try again shortly.', 'Could not reach the eHub AI server (' + ((e && e.message) || 'network error') + ').', true); }
       if (res.ok) {
         const cand = (d.candidates || [])[0], t = ((cand && cand.content && cand.content.parts) || []).map(p => p.text || '').join('');
         if (t) { AI.lastModel = model; return t; }
@@ -48,7 +39,7 @@ const AI = {
       if (res.status === 404 || /is not found|not supported for generateContent/i.test(msg)) { lastErr = msg; continue; }
       throw aiErr(res.status === 429 ? 'The assistant is busy right now. Please try again in a minute.' : 'The assistant is temporarily unavailable. Please try again later.', friendlyAiError(res.status, msg));
     }
-    throw aiErr('The assistant is temporarily unavailable. Please try again later.', 'No Gemini model worked: ' + lastErr + ' Type a model name from Google AI Studio in Account > AI assistant.');
+    throw aiErr('The assistant is temporarily unavailable. Please try again later.', 'No Gemini model responded: ' + lastErr);
   },
 };
 function dataToBlob(d) { const b = atob(d.split(',')[1]), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return new Blob([a], { type: d.slice(5, d.indexOf(';')) }); }

@@ -36,4 +36,4 @@ Step 6. For real students
 Good to know
   - Gmail allows roughly 500 emails per day. Mass email from a free address can land in spam.
     For big schools use an email on your own domain with SPF and DKIM set up.
-  - Password-reset codes use the same mail server. Without it the site runs in demo mode and shows the code on screen.
+  - Password-reset codes use the same mail server configured via Admin > Send Email or environment variables.

@@ -53,7 +53,7 @@ function renderForgot() {
   const f = state.fg || (state.fg = { step: 1 });
   return `<div class="auth2"><div class="logo-circle">${EH}</div><h1 class="auth-h">Reset password</h1><div class="bluecard">${state.formError ? `<div class="error-box">${esc(state.formError)}</div>` : ''}
   ${f.step === 1 ? `<form id="fgForm"><p>Enter your matric number or email. We will send a 6-digit code to the email address on your account.</p><label>Matric number or email</label><input name="id" required autocomplete="username" /><button class="btn btn-white" type="submit">Send code</button></form><div class="onblue"><button class="link-white" id="fgHave">I already have a code</button><button class="link-white" id="fgBack">Back to sign in</button></div>`
-    : `<form id="fgCodeForm">${f.hint ? `<p>We sent a code to <b>${esc(f.hint)}</b>. It works for 15 minutes.</p>` : ''}${f.dev ? `<div class="success-box">Email sending is not connected yet (demo mode), so your code is shown here: <b>${esc(f.dev)}</b></div>` : ''}<label>Matric number or email</label><input name="id" value="${esc(f.id || '')}" required /><label>6-digit code</label><input name="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required /><label>New password</label><input type="password" name="password" required autocomplete="new-password" /><small class="onbluesmall">Use a capital letter, a small letter, a number, a special character and at least 6 characters.</small><label>Confirm new password</label><input type="password" name="password2" required autocomplete="new-password" /><button class="btn btn-white" type="submit">Set new password</button></form><div class="onblue"><button class="link-white" id="fgAgain">Send a new code</button><button class="link-white" id="fgBack">Back to sign in</button></div>`}</div></div>`;
+    : `<form id="fgCodeForm">${f.hint ? `<p>We sent a 6-digit code to <b>${esc(f.hint)}</b>. It works for 15 minutes.</p>` : '<p>Enter the 6-digit reset code sent to your email address.</p>'}<label>Matric number or email</label><input name="id" value="${esc(f.id || '')}" required /><label>6-digit code</label><input name="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required /><label>New password</label><input type="password" name="password" required autocomplete="new-password" /><small class="onbluesmall">Use a capital letter, a small letter, a number, a special character and at least 6 characters.</small><label>Confirm new password</label><input type="password" name="password2" required autocomplete="new-password" /><button class="btn btn-white" type="submit">Set new password</button></form><div class="onblue"><button class="link-white" id="fgAgain">Send a new code</button><button class="link-white" id="fgBack">Back to sign in</button></div>`}</div></div>`;
 }
 function wireV9() {
   const v = state.view, screen = document.getElementById('screen'); if (!screen) return; const $ = id => document.getElementById(id);
@@ -62,7 +62,7 @@ function wireV9() {
   if ($('toHaveCode')) $('toHaveCode').onclick = () => { state.fg = { step: 2, id: '' }; state.formError = ''; go('forgot'); };
   if (v !== 'forgot') return; const f = state.fg || (state.fg = { step: 1 });
   const back = () => { state.fg = null; state.formError = ''; go('login'); }; if ($('fgBack')) $('fgBack').onclick = back; if ($('fgHave')) $('fgHave').onclick = () => { state.fg = { step: 2, id: '' }; render(); }; if ($('fgAgain')) $('fgAgain').onclick = () => { state.fg = { step: 1 }; render(); };
-  if ($('fgForm')) $('fgForm').onsubmit = async (e) => { e.preventDefault(); const id = new FormData(e.target).get('id'); try { const r = await api('/auth/forgot', { method: 'POST', body: { identifier: id } }); state.fg = { step: 2, id, hint: r.hint || '', dev: r.devCode || '' }; state.formError = ''; render(); } catch (err) { state.formError = err.message; render(); } };
+  if ($('fgForm')) $('fgForm').onsubmit = async (e) => { e.preventDefault(); const id = new FormData(e.target).get('id'); try { const r = await api('/auth/forgot', { method: 'POST', body: { identifier: id } }); state.fg = { step: 2, id, hint: r.hint || '' }; state.formError = ''; render(); } catch (err) { state.formError = err.message; render(); } };
   if ($('fgCodeForm')) $('fgCodeForm').onsubmit = async (e) => {
     e.preventDefault(); const fd = new FormData(e.target), p = fd.get('password'); state.formError = '';
     if (pwRules(p).some(r => !r[1])) { state.formError = 'Your new password needs a capital letter, a small letter, a number, a special character and at least 6 characters.'; f.id = fd.get('id'); return render(); }
@@ -86,29 +86,59 @@ async function deleteSchoolFlow(school) {
   const run = async () => { if (!match()) return; showBusy('Deleting the school…'); try { await api(`/schools/${school._id}`, { method: 'DELETE', body: { confirm: $('#dsType').value } }); hideBusy(); d.remove(); toast('School deleted'); openSchools(); } catch (e) { hideBusy(); alert(e.message); } };
   $('#dsGo').onclick = run; $('#dsType').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); run(); } };
 }
-// ---------- sending email: guide ----------
-function mailGuideHtml() {
-  const on = !!window.CBT_MAIL_URL;
-  return `<details class="fold card" data-k="mailguide"${state.fo && state.fo.mailguide ? ' open' : ''}><summary><span>How to send emails straight from the site</span><b class="${on ? 'ok' : ''}">${on ? 'connected' : 'not connected'}</b></summary><div class="foldin">
-  <p><b>Why a helper is needed.</b> A web page is not allowed to talk to email servers, so the site hands your message to a small <b>mail server</b> that you run. That server sends it through an email provider. The same helper also emails password-reset codes.</p>
-  <ol class="guide"><li><b>Pick an email account to send from.</b> Easiest: a Gmail account with an <i>App Password</i> (Google Account, Security, 2-Step Verification, then App passwords). Brevo, Zoho Mail, SendGrid, Resend or your own domain email also work.</li>
-  <li><b>Note the settings.</b><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Provider</th><th>SMTP host</th><th>Port</th><th>User / password</th></tr></thead><tbody><tr><td>Gmail</td><td>smtp.gmail.com</td><td>587</td><td>your Gmail address / the 16-letter App Password</td></tr><tr><td>Brevo</td><td>smtp-relay.brevo.com</td><td>587</td><td>login shown in Brevo / your SMTP key</td></tr><tr><td>Zoho</td><td>smtp.zoho.com</td><td>587</td><td>your Zoho address / app password</td></tr></tbody></table></div></li>
-  <li><b>Start the mail server.</b> Open the <code>ai-proxy</code> folder in a terminal and run <code>npm install</code>. Set these settings: <code>SMTP_HOST</code>, <code>SMTP_PORT</code>, <code>SMTP_USER</code>, <code>SMTP_PASS</code>, <code>MAIL_FROM</code> and <code>MAIL_SECRET</code> (a password you invent). Then run <code>node server.js</code>.</li>
-  <li><b>Connect the site.</b> In <code>config.js</code> write <code>window.CBT_MAIL_URL = 'http://localhost:8787/mail'</code> and <code>window.CBT_MAIL_SECRET = 'the same MAIL_SECRET'</code>. Reload the site.</li>
-  <li><b>Test.</b> Tap the button below. A test email should arrive in your own inbox in a few seconds.</li>
-  <li><b>For real students.</b> Put the mail server online (Render, Railway or a small VPS) so it runs all day, then use its <code>https</code> address in <code>config.js</code>. <code>localhost</code> only works on your own computer.</li></ol>
-  <p class="muted">Good to know: Gmail allows roughly 500 emails a day. Mass email from a free address can land in spam, so for big schools use an email on your own domain with SPF and DKIM set up. The full guide is also in EMAIL-SETUP.txt.</p>
-  <button class="btn btn-primary" id="mailTest" ${on ? '' : 'disabled'}>Send a test email to me</button> ${on ? '' : '<small class="muted">Available after you set CBT_MAIL_URL.</small>'}</div></details>`;
-}
+// ---------- sending email ----------
 async function sendTestMail() {
   showBusy('Sending a test email…');
-  try { const r = await fetch(window.CBT_MAIL_URL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ to: [state.user.email], subject: 'eHub test email', text: 'This is a test from your eHub site. Email sending works.', secret: window.CBT_MAIL_SECRET || '' }) }); const j = await r.json().catch(() => ({})); hideBusy(); if (!r.ok) throw new Error(j.error || 'The mail server refused the request. Check MAIL_SECRET and the SMTP settings.'); toast('Test email sent to ' + state.user.email); }
-  catch (e) { hideBusy(); alert(e.message === 'Failed to fetch' ? 'Could not reach the mail server. Is it running, and is the address in config.js correct?' : e.message); }
+  try {
+    const r = await api('/mail', {
+      method: 'POST',
+      body: {
+        to: [state.user.email],
+        subject: 'eHub test email',
+        text: 'This is a live test message from your eHub server. Email delivery is operational.'
+      }
+    });
+    hideBusy();
+    toast(r.delivered ? 'Test email delivered to ' + state.user.email : 'Test message recorded in outbox for ' + state.user.email);
+  } catch (e) {
+    hideBusy();
+    alert(e.message || 'Could not send test email.');
+  }
 }
 // ---------- start / sign out ----------
-function logout() { clearSession(); Object.assign(state, { view: 'landing', courses: [], topics: [], history: [], library: [], performance: null }); render(); loadLanding(); }
+async function logout() {
+  try { await api('/auth/logout', { method: 'POST' }); } catch (e) {}
+  clearSession();
+  Object.assign(state, { view: 'landing', courses: [], topics: [], history: [], library: [], performance: null, calendarEvents: [] });
+  render();
+  loadLanding();
+}
 async function init() {
-  loadSession(); loadPub();
-  if (state.token && state.user) { state.view = 'dashboard'; render(); await loadCoreData(); await loadPerformance(); } else { state.view = new URLSearchParams(location.search).get('start') === 'login' ? 'login' : 'landing'; await loadLanding(); }
+  if (typeof syncLegacyLocalDb === 'function') await syncLegacyLocalDb();
+  loadPub();
+  let restored = false;
+  try {
+    const me = await api('/auth/me');
+    if (me && me.authenticated && me.user) {
+      state.user = me.user;
+      state.token = me.token || 'cookie';
+      saveSession();
+      restored = true;
+    } else if (me && me.authenticated === false) {
+      clearSession();
+    }
+  } catch (e) {
+    loadSession();
+    restored = !!(state.user && state.user.id);
+    if (restored && !state.token) state.token = 'offline';
+  }
+  if (restored && state.user) {
+    state.view = 'dashboard';
+    render();
+    await Promise.all([loadCoreData(), loadPerformance()]);
+  } else {
+    state.view = new URLSearchParams(location.search).get('start') === 'login' ? 'login' : 'landing';
+    await loadLanding();
+  }
   render();
 }

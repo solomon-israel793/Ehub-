@@ -17,7 +17,9 @@ function deptInfo(u) { const sc = (state.pubSchools || []).find(s => s._id === u
 function acctInfo() {
   const u = state.user, i = deptInfo(u); if (!u.schoolId && !u.matric) return '';
   const row = (a, b) => b ? `<div class="mrow"><span>${a}</span><b>${esc(b)}</b></div>` : '';
-  return `<div class="card"><h3>School details</h3>${row('School', i.sc && i.sc.name)}${row('Faculty', i.f && i.f.name)}${row('Department', i.d && i.d.name)}${row('Level', u.level)}${row('Matric number', u.matric)}</div>`;
+  const ah = u.academicHistory || [];
+  const histHtml = ah.length ? `<div style="margin-top:10px;border-top:1px solid var(--border);padding-top:8px;"><b style="font-size:12px;color:var(--muted);text-transform:uppercase;">Session Progression</b>${ah.map(h => `<div class="mrow"><span>${esc(h.session || 'Session')}</span><b>${esc(h.fromLevel)} &rarr; ${esc(h.toLevel)}</b></div>`).join('')}</div>` : '';
+  return `<div class="card"><h3>School details</h3>${row('School', i.sc && i.sc.name)}${row('Faculty', i.f && i.f.name)}${row('Department', i.d && i.d.name)}${row('Session', i.sc && i.sc.session ? i.sc.session + ' (' + ((i.sc.semester || 'first') === 'first' ? 'First' : 'Second') + ' Sem)' : '')}${row('Level', u.graduated ? 'Graduated (Alumni)' : u.level)}${row('Matric number', u.matric)}${histHtml}</div>`;
 }
 // ---------- sign in / sign up ----------
 const pwRules = p => [['One capital letter', /[A-Z]/.test(p)], ['One small letter', /[a-z]/.test(p)], ['One number', /\d/.test(p)], ['One special character (! @ # $ …)', /[^A-Za-z0-9]/.test(p)], ['At least 6 characters', p.length >= 6]];
@@ -100,15 +102,17 @@ function coursesCard() { const L = state.courses || []; return `<div class="cour
 const li = (id, t) => `<div class="select-item" id="${id}"><span>${t}</span><span class="chev">›</span></div>`;
 function renderDashboard() {
   const u = state.user, role = u.role, hr = new Date().getHours(), greet = hr < 12 ? 'Good Morning' : hr < 17 ? 'Good Afternoon' : 'Good Evening';
+  const scObj = u.schoolId ? pubSchoolOf(u.schoolId) : null;
   let tools = '';
-  if (role === 'student') tools = li('goQuizzes', '<i class="ic ic-quiz"></i> Scheduled class tests &amp; quizzes') + li('goAiTutor', '<i class="ic ic-ai"></i> AI study assistant') + li('quickStartBtn', '<i class="ic ic-pencil"></i> Practice exam');
-  else if (role === 'lecturer') tools = li('goQuizzes', '<i class="ic ic-quiz"></i> Set class tests &amp; quizzes') + li('goLecturerStudents', '<i class="ic ic-users"></i> My Students &amp; Departments') + li('goLiveNew', '<i class="ic ic-live"></i> Start or schedule a live class') + li('goAssignNew', '<i class="ic ic-doc"></i> Set an assignment') + li('goAiTutor', '<i class="ic ic-ai"></i> AI study assistant');
-  else if (role === 'school') tools = li('goMySchool', '<i class="ic ic-school"></i> My school: lecturers, courses, students') + li('goQuizzes', '<i class="ic ic-quiz"></i> Quizzes and tests') + li('goSendNotif', '<i class="ic ic-megaphone"></i> Send notification') + li('goAdminUsers', '<i class="ic ic-users"></i> Students and lecturers') + li('goRanks', '<i class="ic ic-rank"></i> Rank requests') + li('goAiTutor', '<i class="ic ic-ai"></i> AI study assistant');
-  else if (role === 'dean') tools = li('goFaculty', '<i class="ic ic-dean"></i> My faculty') + li('goQuizzes', '<i class="ic ic-quiz"></i> Quizzes and tests') + li('goSendNotif', '<i class="ic ic-megaphone"></i> Send notification') + li('goAdminUsers', '<i class="ic ic-users"></i> Students and lecturers') + li('goRanks', '<i class="ic ic-rank"></i> Rank requests') + li('goAiTutor', '<i class="ic ic-ai"></i> AI study assistant');
-  else tools = (isPlat() ? li('goSchools', '<i class="ic ic-school"></i> Schools') : li('goMySchool', '<i class="ic ic-school"></i> My school')) + li('goQuizzes', '<i class="ic ic-quiz"></i> Quizzes and tests') + li('goSendNotif', '<i class="ic ic-megaphone"></i> Send notification') + li('goEmail', '<i class="ic ic-mail"></i> Send email') + li('goLanding', '<i class="ic ic-globe"></i> Landing page') + li('goAdminUsers', '<i class="ic ic-users"></i> Users and profiles') + li('goRanks', '<i class="ic ic-rank"></i> Rank requests') + li('goAdminQuestions', '<i class="ic ic-bank"></i> Courses, topics and questions') + li('goAdminLibrary', '<i class="ic ic-books"></i> Library uploads') + li('goExportAll', '<i class="ic ic-download"></i> Download all results (PDF)') + li('goInbox', '<i class="ic ic-chat"></i> Support inbox') + (role === 'masterAdmin' ? li('goAdminCreateAdmin', '<i class="ic ic-plus"></i> Create a platform admin') : '') + li('goAiTutor', '<i class="ic ic-ai"></i> AI study assistant');
+  if (role === 'student') tools = li('goQuizzes', '<i class="ic ic-quiz"></i> Scheduled class tests &amp; quizzes') + li('goCalendar', '<i class="ic ic-calendar"></i> Academic session calendar &amp; key dates') + li('goAiTutor', '<i class="ic ic-ai"></i> AI study assistant') + li('quickStartBtn', '<i class="ic ic-pencil"></i> Practice exam (Current &amp; Past Semesters)');
+  else if (role === 'lecturer') tools = li('goQuizzes', '<i class="ic ic-quiz"></i> Set class tests &amp; quizzes') + li('goLecturerStudents', '<i class="ic ic-users"></i> My Students &amp; Departments') + li('goCalendar', '<i class="ic ic-calendar"></i> Academic session calendar') + li('goLiveNew', '<i class="ic ic-live"></i> Start or schedule a live class') + li('goAssignNew', '<i class="ic ic-doc"></i> Set an assignment') + li('goAiTutor', '<i class="ic ic-ai"></i> AI study assistant');
+  else if (role === 'school') tools = li('goMySchool', '<i class="ic ic-school"></i> My school: lecturers, courses, students') + li('goCalendar', '<i class="ic ic-calendar"></i> Academic session calendar &amp; reminders') + li('goQuizzes', '<i class="ic ic-quiz"></i> Quizzes and tests') + li('goSendNotif', '<i class="ic ic-megaphone"></i> Send notification') + li('goAdminUsers', '<i class="ic ic-users"></i> Students and lecturers') + li('goRanks', '<i class="ic ic-rank"></i> Rank requests') + li('goAiTutor', '<i class="ic ic-ai"></i> AI study assistant');
+  else if (role === 'dean') tools = li('goFaculty', '<i class="ic ic-dean"></i> My faculty') + li('goCalendar', '<i class="ic ic-calendar"></i> Academic session calendar') + li('goQuizzes', '<i class="ic ic-quiz"></i> Quizzes and tests') + li('goSendNotif', '<i class="ic ic-megaphone"></i> Send notification') + li('goAdminUsers', '<i class="ic ic-users"></i> Students and lecturers') + li('goRanks', '<i class="ic ic-rank"></i> Rank requests') + li('goAiTutor', '<i class="ic ic-ai"></i> AI study assistant');
+  else tools = (isPlat() ? li('goSchools', '<i class="ic ic-school"></i> Schools') : li('goMySchool', '<i class="ic ic-school"></i> My school')) + li('goCalendar', '<i class="ic ic-calendar"></i> Academic session calendar &amp; reminders') + li('goQuizzes', '<i class="ic ic-quiz"></i> Quizzes and tests') + li('goSendNotif', '<i class="ic ic-megaphone"></i> Send notification') + li('goEmail', '<i class="ic ic-mail"></i> Send email') + li('goLanding', '<i class="ic ic-globe"></i> Landing page') + li('goAdminUsers', '<i class="ic ic-users"></i> Users and profiles') + li('goRanks', '<i class="ic ic-rank"></i> Rank requests') + li('goAdminQuestions', '<i class="ic ic-bank"></i> Courses, topics and questions') + li('goAdminLibrary', '<i class="ic ic-books"></i> Library uploads') + li('goExportAll', '<i class="ic ic-download"></i> Download all results (PDF)') + li('goInbox', '<i class="ic ic-chat"></i> Support inbox') + (role === 'masterAdmin' ? li('goAdminCreateAdmin', '<i class="ic ic-plus"></i> Create a platform admin') : '') + li('goAiTutor', '<i class="ic ic-ai"></i> AI study assistant');
   if (role !== 'student') tools += li('quickStartBtn', '<i class="ic ic-pencil"></i> Practice exam');
+  const stuSessTag = role === 'student' && scObj ? ` · ${scObj.session || '2025/2026'}${semLabel(u.schoolId)}${u.level ? ' · ' + (u.graduated ? 'Graduated' : u.level + (/^\d/.test(u.level) ? 'L' : '')) : ''}` : '';
   return `<div class="dash-head">${avatar(u, 56)}<div class="greet"><small>${greet}</small><b>${esc(u.name.split(' ')[0])}</b></div><button class="bell" id="bellBtn" aria-label="Notifications"><i class="ic ic-bell"></i>${state.unread ? `<b>${state.unread}</b>` : ''}</button>${EH}</div>
-  <div class="rolechip">${esc(roleTag(u))}${role === 'dean' && facultyOf(u) ? ' of ' + esc(facultyOf(u).name) : ''}${u.schoolId ? ' · ' + esc(schoolName(u.schoolId)) : ''}${role === 'student' ? esc(semLabel(u.schoolId)) : ''}</div>
+  <div class="rolechip">${esc(roleTag(u))}${role === 'dean' && facultyOf(u) ? ' of ' + esc(facultyOf(u).name) : ''}${u.schoolId ? ' · ' + esc(schoolName(u.schoolId)) : ''}${esc(stuSessTag)}</div>
   ${isPlat() ? viewAsCard() : ''}${priorityHtml()}${perfPanel()}${coursesCard()}
   <div class="select-list" style="margin:14px 0">${tools}</div>
   ${canAnalytics() ? analyticsHtml(state.analytics) : ''}${role === 'student' && state.performance ? perfCards(state.performance) : ''}`;
@@ -116,6 +120,7 @@ function renderDashboard() {
 function wireDashboard() {
   const on = (id, fn) => { const x = document.getElementById(id); if (x) x.onclick = fn; };
   on('bellBtn', openNotifs); on('goQuizzes', openQuizzes); on('goAiTutor', () => go('aiTutor')); on('goExportAll', exportAllPdf); on('goSendNotif', openSendNotif); on('goInbox', openInbox);
+  on('goCalendar', () => typeof openCalendar === 'function' ? openCalendar() : go('calendar'));
   on('goAdminQuestions', () => {
     if (state.user && state.user.role === 'lecturer') {
       alert('Practice exam questions are set exclusively by your School Administrator. As a lecturer, you can set Class Tests & Quizzes for your courses.');
@@ -133,9 +138,9 @@ function wireDashboard() {
   document.querySelectorAll('[data-assign]').forEach(b => b.onclick = () => openAssignment(b.dataset.assign));
   document.querySelectorAll('[data-golive]').forEach(b => b.onclick = async () => { try { await api(`/live/${b.dataset.golive}/status`, { method: 'PUT', body: { status: 'live' } }); toast('You are live. Students were notified.'); const l = (state.live || []).find(x => x._id === b.dataset.golive); if (l) window.open(l.link, '_blank', 'noopener'); } catch (e) { alert(e.message); } });
   let ch = false; const up = (k, v) => { const j = JSON.stringify(v); if (j !== state['_c' + k]) { state['_c' + k] = j; state[k] = v; ch = true; } };
-  Promise.all([api('/notifications'), api('/live'), api('/assignments'), api('/exams/performance'), api('/quizzes'), api('/courses'), canAnalytics() ? api('/admin/analytics') : null, api('/exams/sessions')].map(p => p && p.catch(() => null))).then(([n, l, a, p, q, c, an, se]) => {
+  Promise.all([api('/notifications'), api('/live'), api('/assignments'), api('/exams/performance'), api('/quizzes'), api('/courses'), canAnalytics() ? api('/admin/analytics') : null, api('/exams/sessions'), api('/calendar')].map(p => p && p.catch(() => null))).then(([n, l, a, p, q, c, an, se, cal]) => {
     if (n) { state.notifs = n.notifications; up('_n', n.notifications.map(x => x._id + x.read)); if (n.unread !== state.unread) { state.unread = n.unread; ch = true; } }
-    if (l) up('live', l.live); if (a) up('assigns', a.assignments); if (p) up('performance', p); if (q) up('quizzes', q.quizzes); if (c) up('courses', c.courses); if (an) up('analytics', an); if (se) up('sessions', se.sessions);
+    if (l) up('live', l.live); if (a) up('assigns', a.assignments); if (p) up('performance', p); if (q) up('quizzes', q.quizzes); if (c) up('courses', c.courses); if (an) up('analytics', an); if (se) up('sessions', se.sessions); if (cal) up('calendarEvents', cal.events || []);
     if (ch && state.view === 'dashboard') render();
   });
 }
@@ -286,11 +291,33 @@ function wireLecturerStudents() {
 // ---------- library and course page ----------
 const extOf = m => ((m.fileName || 'file.pdf').split('.').pop() || '').toLowerCase();
 function renderLibrary() {
-  const L = state.library || [], C = state.courses || [];
-  return `<div class="top-header"><div><div class="eyebrow orange">Study material</div><h1>Library</h1></div>${EH}</div>${isTeacher() ? '<button class="btn btn-outline" id="uploadPdfBtn" style="margin-bottom:14px">+ Upload material</button>' : ''}
-  ${state.loading ? '<div class="loading">Loading…</div>' : C.length ? C.map(c => { const ms = L.filter(m => m.course && m.course._id === c._id), pdf = ms.filter(m => extOf(m) === 'pdf').length; return `<div class="course-card"><div class="cc-ic">${BOOK}</div><div class="cc-t"><b>${esc(c.code || c.name)}</b><span>${esc((c.title || '').toUpperCase())}</span><small class="ccs">${unitsLabel(c)}</small><div class="chips2"><i>PDF ${pdf}</i><i>DOC ${ms.length - pdf}</i></div></div><button class="btn btn-white" data-course="${c._id}">Study Course</button></div>`; }).join('') : '<div class="empty-state">No courses yet.</div>'}`;
+  const L = state.library || [], C = state.libCourses || state.courses || [], f = state.libFilter || { scope: 'current', semester: '', level: '' };
+  const scObj = state.user && state.user.schoolId ? pubSchoolOf(state.user.schoolId) : null;
+  const lvOpts = scObj && scObj.type !== 'university' ? ['ND1', 'ND2', 'HND'] : ['100', '200', '300', '400', '500'];
+  return `<div class="top-header"><div><div class="eyebrow orange">Study material &amp; past archive</div><h1>Library</h1></div>${EH}</div>
+  <div class="card" style="margin-bottom:14px;">
+    <div class="seg" style="margin-bottom:10px;">
+      <label class="segb ${f.scope === 'current' ? 'on' : ''}"><input type="radio" name="libScope" value="current" ${f.scope === 'current' ? 'checked' : ''} />Current Semester</label>
+      <label class="segb ${f.scope === 'all' ? 'on' : ''}"><input type="radio" name="libScope" value="all" ${f.scope === 'all' ? 'checked' : ''} />All Semesters &amp; Sessions</label>
+    </div>
+    ${f.scope === 'all' ? `<div class="two">
+      <div class="field" style="margin-bottom:0;"><label>Semester</label><select id="libSem"><option value="">All semesters</option><option value="first" ${f.semester === 'first' ? 'selected' : ''}>First semester</option><option value="second" ${f.semester === 'second' ? 'selected' : ''}>Second semester</option></select></div>
+      <div class="field" style="margin-bottom:0;"><label>Level</label><select id="libLvl"><option value="">All levels</option>${lvOpts.map(x => `<option value="${x}" ${f.level === x ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
+    </div>` : ''}
+  </div>
+  ${isTeacher() ? '<button class="btn btn-outline" id="uploadPdfBtn" style="margin-bottom:14px">+ Upload material</button>' : ''}
+  ${state.loading ? '<div class="loading">Loading…</div>' : C.length ? C.map(c => { const ms = L.filter(m => m.course && m.course._id === c._id), pdf = ms.filter(m => extOf(m) === 'pdf').length; return `<div class="course-card"><div class="cc-ic">${BOOK}</div><div class="cc-t"><b>${esc(c.code || c.name)}</b><span>${esc((c.title || '').toUpperCase())}</span><small class="ccs">${unitsLabel(c)}${c.level ? ' · ' + esc(c.level) + (/^\d/.test(c.level) ? 'L' : '') : ''}</small><div class="chips2"><i>PDF ${pdf}</i><i>DOC ${ms.length - pdf}</i></div></div><button class="btn btn-white" data-course="${c._id}">Study Course</button></div>`; }).join('') : '<div class="empty-state">No courses match this filter. Try switching to "All Semesters &amp; Sessions".</div>'}`;
 }
-function wireLibrary() { document.querySelectorAll('[data-course]').forEach(b => b.onclick = () => openCourse(b.dataset.course)); const u = document.getElementById('uploadPdfBtn'); if (u) u.onclick = () => { state.preCourse = ''; go('libraryUpload'); }; }
+function wireLibrary() {
+  const f = state.libFilter || (state.libFilter = { scope: 'current', semester: '', level: '' });
+  document.querySelectorAll('input[name=libScope]').forEach(r => r.onchange = () => { f.scope = r.value; if (f.scope === 'current') { f.semester = ''; f.level = ''; } loadLibrary(); });
+  const ls = document.getElementById('libSem'), ll = document.getElementById('libLvl');
+  if (ls) ls.onchange = () => { f.semester = ls.value; loadLibrary(); };
+  if (ll) ll.onchange = () => { f.level = ll.value; loadLibrary(); };
+  document.querySelectorAll('[data-course]').forEach(b => b.onclick = () => openCourse(b.dataset.course));
+  const u = document.getElementById('uploadPdfBtn');
+  if (u) u.onclick = () => { state.preCourse = ''; go('libraryUpload'); };
+}
 async function openCourse(id) { state.hub = { id, loading: true }; go('course'); await loadHub(); }
 async function loadHub() {
   const id = state.hub.id;

@@ -83,7 +83,7 @@ WHAT IS NEW (v4)
   Staff/admins can open any submission and change a mark with a reason. Works in practice exams and scheduled quizzes.
   Bulk format: add "Type: gap" or "Type: theory" under a question. Theory "Answer:" can be several lines.
 - Scheduled quiz notifications: when a quiz is created, one day before, 20 minutes before and 5 minutes before.
-  (In this browser-only demo, reminders appear when someone has the site open. A real server would send them on its own.)
+  (Reminders and background notifications are dispatched automatically by the server.)
 - Results as PDF: quiz results page, each student's profile, and Dashboard > Download all results (PDF).
 - Documents never download by themselves. Only the Download button saves a file.
 - Login is remembered on this device until you log out. To test two accounts at once, open a second tab with index.html?session=tab
@@ -145,7 +145,7 @@ WHAT IS NEW (v8)
 
 WHAT IS NEW (v9)
 - Landing page: new visitors land on it first (logo, features, live numbers, how it works, contact, Sign in / Sign up). Master Admin > Landing page edits the contact details.
-- Forgot password: a 6-digit code is emailed (valid 15 minutes, 5 tries). On the sign-in page tap "I have a code" to come back later and finish. Without a mail server the demo shows the code on screen.
+- Forgot password: a 6-digit code is emailed (valid 15 minutes, 5 tries). On the sign-in page tap "I have a code" to come back later and finish.
 - Deleting a school is deliberately hard: it lists what will be deleted, offers a backup download, then you must type a sentence exactly and press Enter. Only Master Admin and platform admins can do it.
 - Sending email from the site: read EMAIL-SETUP.txt (also inside Master Admin > Send email).
 

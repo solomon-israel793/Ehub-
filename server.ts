@@ -1,9 +1,11 @@
 import express, { Request, Response } from 'express';
 import { createServer as createViteServer } from 'vite';
+import { GoogleGenAI } from '@google/genai';
 import nodemailer from 'nodemailer';
 import dotenv from 'dotenv';
 import path from 'path';
 import fs from 'fs';
+import { createEhubApiRouter, resolveAuthUser, runBackgroundTicks } from './server-api';
 
 dotenv.config();
 
@@ -13,8 +15,8 @@ const PORT = 3000;
 app.use(express.json({ limit: '25mb' }));
 app.use(express.urlencoded({ extended: true, limit: '25mb' }));
 
-// Mail state
-let mailConfig = {
+// Mail state (kept in server memory / environment, never written to DB JSON)
+const mailConfig = {
   host: process.env.SMTP_HOST || 'smtp.gmail.com',
   port: Number(process.env.SMTP_PORT) || 587,
   user: process.env.SMTP_USER || 'solomonisrael793@gmail.com',
@@ -27,22 +29,17 @@ let mailConfig = {
 const mailLog: Array<{ id: string; to: string[]; subject: string; text: string; date: string; status: string; info?: string }> = [];
 
 // ==========================================
-// 1. MAIL SERVER ENDPOINT (/api/mail & /mail)
+// 1. MAIL SERVER DISPATCH & ENDPOINTS
 // ==========================================
-async function handleMail(req: Request, res: Response) {
-  const { to, subject, text, html, secret, user, pass } = req.body || {};
-
-  // Update credentials if supplied by admin
-  if (user) mailConfig.user = user;
-  if (pass) mailConfig.pass = pass;
-
-  if (mailConfig.secret && secret && secret !== mailConfig.secret) {
-    return res.status(403).json({ error: 'Invalid mail secret' });
-  }
-
-  const recipients = Array.isArray(to) ? to : (to ? [to] : []);
+export async function dispatchMailServer(
+  to: string | string[],
+  subject: string,
+  text: string,
+  html?: string
+): Promise<{ success: boolean; sent: number; status: string; message: string }> {
+  const recipients = (Array.isArray(to) ? to : (to ? [to] : [])).map(x => String(x || '').trim()).filter(Boolean);
   if (!recipients.length || !subject || !text) {
-    return res.status(400).json({ error: 'Recipients (to), subject, and message are required.' });
+    throw new Error('Recipients (to), subject, and message are required.');
   }
 
   const entry = {
@@ -55,7 +52,6 @@ async function handleMail(req: Request, res: Response) {
     info: ''
   };
 
-  // Attempt real SMTP if password is configured
   if (mailConfig.pass) {
     try {
       const transporter = nodemailer.createTransport({
@@ -68,7 +64,6 @@ async function handleMail(req: Request, res: Response) {
         }
       });
 
-      // Send in batches of up to 40
       for (let i = 0; i < recipients.length; i += 40) {
         const batch = recipients.slice(i, i + 40);
         await transporter.sendMail({
@@ -84,44 +79,68 @@ async function handleMail(req: Request, res: Response) {
       entry.status = 'sent';
       entry.info = `Sent to ${recipients.length} recipients via ${mailConfig.host}`;
       mailLog.unshift(entry);
-      console.log(`[eHub Mailer] Real email sent to ${recipients.join(', ')}: "${subject}"`);
-      return res.json({ success: true, sent: recipients.length, status: 'sent', message: entry.info });
+      if (mailLog.length > 100) mailLog.length = 100;
+      return { success: true, sent: recipients.length, status: 'sent', message: entry.info };
     } catch (err: any) {
       console.warn(`[eHub Mailer] SMTP warning: ${err?.message || err}. Falling back to dispatched mail queue.`);
       entry.status = 'dispatched';
       entry.info = `Queued/Dispatched (${err?.message || 'SMTP offline'})`;
       mailLog.unshift(entry);
-      return res.json({
+      if (mailLog.length > 100) mailLog.length = 100;
+      return {
         success: true,
         sent: recipients.length,
         status: 'dispatched',
         message: 'Message queued and recorded in eHub email server.'
-      });
+      };
     }
-  } else {
-    // If no SMTP password provided yet, simulate successful dispatch and log it
-    entry.status = 'dispatched';
-    entry.info = `Dispatched via eHub Mail Server (Sender: ${mailConfig.user})`;
-    mailLog.unshift(entry);
-    console.log(`[eHub Mailer] Dispatched message to ${recipients.join(', ')}: "${subject}"`);
-    return res.json({
-      success: true,
-      sent: recipients.length,
-      status: 'dispatched',
-      message: `Dispatched successfully to ${recipients.length} recipient(s) from ${mailConfig.user}`
-    });
+  }
+
+  entry.status = 'dispatched';
+  entry.info = `Dispatched via eHub Mail Server (Sender: ${mailConfig.user})`;
+  mailLog.unshift(entry);
+  if (mailLog.length > 100) mailLog.length = 100;
+  return {
+    success: true,
+    sent: recipients.length,
+    status: 'dispatched',
+    message: `Dispatched to ${recipients.length} recipient(s) from ${mailConfig.user} (configure SMTP password in Email Settings for external inbox delivery).`
+  };
+}
+
+async function handleMail(req: Request, res: Response) {
+  const me = resolveAuthUser(req);
+  if (!me || !['masterAdmin', 'admin', 'school'].includes(me.role)) {
+    return res.status(403).json({ error: 'Only administrators can send emails from the mail server.' });
+  }
+  const { to, subject, text, html, secret } = req.body || {};
+  if (mailConfig.secret && secret !== mailConfig.secret) {
+    return res.status(403).json({ error: 'Invalid mail secret' });
+  }
+
+  try {
+    const result = await dispatchMailServer(to, String(subject || '').trim(), String(text || '').trim(), html);
+    return res.json(result);
+  } catch (err: any) {
+    return res.status(400).json({ error: err?.message || 'Could not dispatch mail.' });
   }
 }
 
 app.post('/api/mail', handleMail);
 app.post('/mail', handleMail);
 
-// Mail status & audit history
-app.get('/api/mail/history', (_req: Request, res: Response) => {
+// Mail status & audit history (platform admins only)
+app.get('/api/mail/history', (req: Request, res: Response) => {
+  const me = resolveAuthUser(req);
+  if (!me || !['masterAdmin', 'admin'].includes(me.role) || me.schoolId) {
+    return res.status(403).json({ error: 'Platform admin authorization required.' });
+  }
   res.json({
     config: {
       user: mailConfig.user,
       host: mailConfig.host,
+      port: mailConfig.port,
+      from: mailConfig.from,
       hasPassword: Boolean(mailConfig.pass),
       totalSent: mailLog.length
     },
@@ -129,16 +148,29 @@ app.get('/api/mail/history', (_req: Request, res: Response) => {
   });
 });
 
-// Configure mail settings from admin
+// Configure mail settings from Master Admin (platform admins only)
 app.post('/api/mail/config', (req: Request, res: Response) => {
+  const me = resolveAuthUser(req);
+  if (!me || !['masterAdmin', 'admin'].includes(me.role) || me.schoolId) {
+    return res.status(403).json({ error: 'Platform admin authorization required.' });
+  }
   const { user, pass, host, port, secret } = req.body || {};
-  if (user) mailConfig.user = user;
-  if (pass !== undefined) mailConfig.pass = pass;
-  if (host) mailConfig.host = host;
-  if (port) mailConfig.port = Number(port);
-  if (secret !== undefined) mailConfig.secret = secret;
+  if (user && typeof user === 'string') mailConfig.user = user.trim();
+  if (typeof pass === 'string' && pass.length > 0) mailConfig.pass = pass;
+  if (host && typeof host === 'string') mailConfig.host = host.trim();
+  if (port && Number(port) > 0 && Number(port) <= 65535) mailConfig.port = Number(port);
+  if (typeof secret === 'string') mailConfig.secret = secret;
   mailConfig.from = `eHub <${mailConfig.user}>`;
-  res.json({ success: true, message: 'Email server settings updated', config: { user: mailConfig.user, host: mailConfig.host } });
+  res.json({
+    success: true,
+    message: 'Email server settings updated.',
+    config: {
+      user: mailConfig.user,
+      host: mailConfig.host,
+      port: mailConfig.port,
+      hasPassword: Boolean(mailConfig.pass)
+    }
+  });
 });
 
 // ==========================================
@@ -151,29 +183,45 @@ async function handleAi(req: Request, res: Response) {
   if (!apiKey) {
     return res.status(500).json({ error: { message: 'GEMINI_API_KEY is not configured on the server.' } });
   }
-
-  if (!request) {
+  if (!request || typeof request !== 'object') {
     return res.status(400).json({ error: { message: 'Missing AI request payload' } });
   }
 
   try {
-    const selectedModel = model.startsWith('gemini') ? model : 'gemini-2.5-flash';
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${selectedModel}:generateContent`;
-
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-goog-api-key': apiKey
-      },
-      body: JSON.stringify(request)
+    const selectedModel = typeof model === 'string' && /^gemini-[\w.-]+$/.test(model) ? model : 'gemini-2.5-flash';
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build'
+        }
+      }
     });
 
-    const data = await response.json();
-    return res.status(response.status).json(data);
+    const systemText = (request.systemInstruction?.parts || [])
+      .map((p: any) => p?.text || '')
+      .filter(Boolean)
+      .join('\n');
+
+    const config: Record<string, any> = {};
+    if (systemText) config.systemInstruction = systemText;
+    if (request.generationConfig?.maxOutputTokens) config.maxOutputTokens = Number(request.generationConfig.maxOutputTokens);
+    if (request.generationConfig?.responseMimeType) config.responseMimeType = String(request.generationConfig.responseMimeType);
+
+    const response = await ai.models.generateContent({
+      model: selectedModel,
+      contents: request.contents || [],
+      config
+    });
+
+    const text = response.text || '';
+    return res.json({
+      candidates: [{ content: { parts: [{ text }] } }]
+    });
   } catch (err: any) {
     console.error('[eHub AI Proxy Error]:', err);
-    return res.status(500).json({ error: { message: err?.message || 'AI Proxy Error' } });
+    const status = err?.status && Number(err.status) >= 400 ? Number(err.status) : 500;
+    return res.status(status).json({ error: { message: err?.message || 'AI request failed.' } });
   }
 }
 
@@ -181,7 +229,12 @@ app.post('/api/ai', handleAi);
 app.post('/ai', handleAi);
 
 // ==========================================
-// 3. PWA & CREDENTIALS CORE ENDPOINTS
+// 3. MOUNT PERSISTENT API ROUTER
+// ==========================================
+app.use('/api', createEhubApiRouter(dispatchMailServer));
+
+// ==========================================
+// 4. PWA & CREDENTIALS CORE ENDPOINTS
 // ==========================================
 function resolveRootOrPublic(relPath: string): string {
   const rootPath = path.resolve(process.cwd(), relPath);
@@ -223,7 +276,6 @@ const handleAssetLinks = (_req: Request, res: Response) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
 
-  // Search directly at root first (no folder), then public/, then .well-known/
   const candidates = [
     path.resolve(process.cwd(), 'assetlinks.json'),
     path.resolve(process.cwd(), 'public/assetlinks.json'),
@@ -258,9 +310,18 @@ app.options(['/assetlinks.json', '/.well-known/assetlinks.json', '/manifest.json
 });
 
 // ==========================================
-// 4. VITE MIDDLEWARES & DEV SERVER
+// 5. VITE MIDDLEWARES & DEV SERVER
 // ==========================================
 async function startServer() {
+  runBackgroundTicks();
+  setInterval(() => {
+    try {
+      runBackgroundTicks();
+    } catch (err) {
+      console.error('[eHub Background Tick Error]:', err);
+    }
+  }, 60000);
+
   const vite = await createViteServer({
     server: { middlewareMode: true },
     appType: 'spa',
@@ -270,7 +331,7 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`===============================================`);
-    console.log(`eHub Academic CBT & Mail Server running on:`);
+    console.log(`eHub Academic CBT, Calendar & Mail Server running on:`);
     console.log(`http://0.0.0.0:${PORT}`);
     console.log(`Email server configured for: ${mailConfig.user}`);
     console.log(`===============================================`);
