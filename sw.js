@@ -1,6 +1,6 @@
 // eHub Academic CBT & Learning System Service Worker
 // Fully compliant with W3C Service Worker standards, Lighthouse PWA Audits, and PWABuilder
-const CACHE_NAME = 'ehub-pwa-v5';
+const CACHE_NAME = 'ehub-pwa-v6';
 
 const STATIC_ASSETS = [
   '/',

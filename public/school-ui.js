@@ -29,6 +29,7 @@ function renderLogin() {
   <form id="loginForm"><label>Matric number or email</label><input name="email" required autocomplete="username" placeholder="Students: matric number" /><label>Password</label><input type="password" name="password" required autocomplete="current-password" />
   ${state.loginSchools ? `<label>Your school</label><select name="schoolId" required><option value="">Choose your school…</option>${state.loginSchools.map(s => `<option value="${s._id}">${esc(s.name)}</option>`).join('')}</select>` : ''}
   <button class="btn btn-white" type="submit" ${state.loading ? 'disabled' : ''}>${state.loading ? 'Signing in…' : 'Sign in'}</button></form>
+  <button class="btn btn-ghost-w" id="googleLoginBtn" type="button" style="width:100%;margin-top:8px"><i class="ic ic-globe"></i> Continue with Google</button>
   <div class="onblue"><span>New student? <button class="link-white" id="toRegister">Sign up</button></span><button class="link-white" id="toForgot">Forgot password?</button></div></div></div>`;
 }
 function renderRegister() {
@@ -61,6 +62,27 @@ function wireAuthScreens() {
     try { const d = await api('/auth/login', { method: 'POST', body: { email: fd.get('email'), password: fd.get('password'), schoolId: fd.get('schoolId') || '' } }); state.token = d.token; state.user = d.user; saveSession(); state.loading = false; state.loginSchools = null; state.formError = ''; go('dashboard'); loadCoreData(); loadPub(); }
     catch (err) { sb.disabled = false; sb.textContent = 'Sign in'; if (err.schools) { state.loading = false; state.formError = err.message; state.loginSchools = err.schools; render(); } else inlineErr(loginForm, err.message); }
   });
+  const glb = document.getElementById('googleLoginBtn');
+  if (glb) glb.onclick = async () => {
+    if (!window.eHubFirebaseAuth) return alert('Google sign-in is loading. Please try again in a moment.');
+    glb.disabled = true; glb.textContent = 'Connecting to Google…';
+    try {
+      const { idToken } = await window.eHubFirebaseAuth.signInWithGoogle();
+      const res = await fetch('/api/auth/firebase', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json', 'x-requested-with': 'eHub', 'Authorization': 'Bearer ' + idToken },
+        body: JSON.stringify({})
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok || !d.success) throw new Error(d.error || 'Google sign-in failed.');
+      state.token = d.token; state.user = d.user; saveSession(); state.loading = false; state.loginSchools = null; state.formError = '';
+      go('dashboard'); loadCoreData(); loadPub();
+    } catch (err) {
+      glb.disabled = false; glb.innerHTML = '<i class="ic ic-globe"></i> Continue with Google';
+      if (loginForm) inlineErr(loginForm, err.message || 'Could not sign in with Google.');
+    }
+  };
   const rf = document.getElementById('registerForm');
   if (rf) { wireRegisterCascade(); rf.addEventListener('submit', async (e) => {
     e.preventDefault(); const fd = new FormData(rf), p = fd.get('password');

@@ -108,6 +108,7 @@ async function sendTestMail() {
 // ---------- start / sign out ----------
 async function logout() {
   try { await api('/auth/logout', { method: 'POST' }); } catch (e) {}
+  try { if (window.eHubFirebaseAuth) await window.eHubFirebaseAuth.signOut(); } catch (e) {}
   clearSession();
   Object.assign(state, { view: 'landing', courses: [], topics: [], history: [], library: [], performance: null, calendarEvents: [] });
   render();

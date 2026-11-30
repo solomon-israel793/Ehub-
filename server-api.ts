@@ -3,6 +3,8 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { GoogleGenAI, Type } from '@google/genai';
+import { requireAuth, AuthRequest } from './src/middleware/auth.ts';
+import { getOrCreateUser, loadSnapshotFromCloudSql, saveSnapshotToCloudSql } from './src/db/users.ts';
 
 export interface MailDispatchFn {
   (to: string[], subject: string, text: string, html?: string): Promise<{ success: boolean; status: string; message: string }>;
@@ -193,11 +195,59 @@ function loadDB(): DBShape {
 
 let DB: DBShape = loadDB();
 
+const hasCloudSqlEnv = () =>
+  Boolean(process.env.SQL_HOST && process.env.SQL_USER && process.env.SQL_PASSWORD && process.env.SQL_DB_NAME);
+
+let sqlHydrated = false;
+let sqlHydrationInFlight: Promise<void> | null = null;
+let sqlPersistQueue: Promise<void> = Promise.resolve();
+
+async function ensureCloudSqlHydrated(): Promise<void> {
+  if (!hasCloudSqlEnv() || sqlHydrated) return;
+  if (!sqlHydrationInFlight) {
+    sqlHydrationInFlight = (async () => {
+      try {
+        const snap = await loadSnapshotFromCloudSql();
+        if (snap?.payload && typeof snap.payload === 'object') {
+          const restored = ensureDbShape(snap.payload);
+          const localHasData = DB.schools.length > 0 || DB.courses.length > 0 || DB.users.length > 1;
+          const sqlHasData = restored.schools.length > 0 || restored.courses.length > 0 || restored.users.length > 1;
+          if (sqlHasData || !localHasData || snap.version >= (DB._v || 1)) {
+            DB = restored;
+            if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+            fs.writeFileSync(DB_TMP_FILE, JSON.stringify(DB), 'utf8');
+            fs.renameSync(DB_TMP_FILE, DB_FILE);
+          } else {
+            await saveSnapshotToCloudSql(DB._v || 1, DB);
+          }
+        } else {
+          await saveSnapshotToCloudSql(DB._v || 1, DB);
+        }
+        sqlHydrated = true;
+      } catch (err) {
+        console.warn('[eHub Cloud SQL] Deferred hydration fallback to local store:', (err as any)?.message || err);
+      } finally {
+        sqlHydrationInFlight = null;
+      }
+    })();
+  }
+  await sqlHydrationInFlight;
+}
+
 function persistDB(target: DBShape = DB) {
   target._v = (target._v || 0) + 1;
   if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
   fs.writeFileSync(DB_TMP_FILE, JSON.stringify(target), 'utf8');
   fs.renameSync(DB_TMP_FILE, DB_FILE);
+
+  if (hasCloudSqlEnv()) {
+    const copy = JSON.parse(JSON.stringify(target));
+    sqlPersistQueue = sqlPersistQueue
+      .then(() => saveSnapshotToCloudSql(copy._v || 1, copy))
+      .catch((err) => {
+        console.warn('[eHub Cloud SQL] Async persist warning:', (err as any)?.message || err);
+      });
+  }
 }
 
 const safeUser = (u: any) => ({
@@ -1165,7 +1215,7 @@ export function createEhubApiRouter(dispatchMail: MailDispatchFn) {
         }
       }
     }
-    next();
+    ensureCloudSqlHydrated().then(() => next()).catch(() => next());
   });
 
   const STAFF = ['staff', 'admin', 'masterAdmin'];
@@ -1205,6 +1255,57 @@ export function createEhubApiRouter(dispatchMail: MailDispatchFn) {
   router.post('/auth/logout', (req: Request, res: Response) => {
     clearSessionCookie(req, res);
     res.json({ success: true });
+  });
+
+  router.post('/auth/firebase', requireAuth, async (req: AuthRequest, res: Response) => {
+    const decoded = req.user;
+    if (!decoded?.uid) {
+      return res.status(401).json({ success: false, error: 'Unauthorized: Invalid Firebase identity.' });
+    }
+    const email = String(decoded.email || '').trim().toLowerCase();
+    const displayName = String(decoded.name || (email ? email.split('@')[0] : 'eHub User')).trim();
+
+    try {
+      if (hasCloudSqlEnv()) {
+        await getOrCreateUser(decoded.uid, email, { name: displayName });
+      }
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || 'Database synchronization failed.' });
+    }
+
+    let u = DB.users.find(
+      (x) => (decoded.uid && x.firebaseUid === decoded.uid) || (email && x.email && x.email.toLowerCase() === email)
+    );
+    if (!u) {
+      u = {
+        id: uid(),
+        firebaseUid: decoded.uid,
+        name: displayName,
+        email,
+        phone: '',
+        role: 'student',
+        schoolId: '',
+        matric: '',
+        facultyId: '',
+        departmentId: '',
+        level: '',
+        isActive: true,
+        createdAt: iso(),
+      };
+      DB.users.push(u);
+      persistDB();
+    } else if (!u.firebaseUid) {
+      u.firebaseUid = decoded.uid;
+      persistDB();
+    }
+
+    if (!u.isActive) {
+      return res.status(403).json({ success: false, error: 'This account has been banned or deactivated. Contact your school or an admin.' });
+    }
+
+    const token = signToken(u.id);
+    setSessionCookie(req, res, token);
+    res.json({ success: true, user: safeUser(u), token });
   });
 
   router.post('/auth/login', (req: Request, res: Response) => {
